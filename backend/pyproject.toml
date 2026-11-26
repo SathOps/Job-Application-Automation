@@ -1,0 +1,30 @@
+[project]
+name = "jobapp"
+version = "0.1.0"
+description = "Local job application automation: knowledge base, tracker and dashboard API"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.32",
+    "sqlalchemy>=2.0.36",
+    "pydantic>=2.9",
+    "pyyaml>=6.0.2",
+    "httpx>=0.28",
+    "google-genai>=1.0",
+    "python-dotenv>=1.0",
+    "playwright>=1.48",
+    "pypdf>=7.1.1",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "httpx>=0.28",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.uv]
+package = false

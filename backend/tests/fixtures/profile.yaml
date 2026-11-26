@@ -1,0 +1,58 @@
+identity:
+  full_name: Test Person
+  first_name: Test
+  last_name: Person
+  email: test@example.com
+  phone: "+91 90000 00000"
+  city: Hyderabad
+  country: India
+  address: "1 Test Street"
+  date_of_birth: "2000-01-01"
+  links: {github: https://github.com/example}
+
+education:
+  - degree: B.Tech
+    registration_no: "SECRET-REG"
+    cgpa: 8.0
+
+school:
+  class_10: {board: CBSE, percentage: 90}
+
+experience:
+  - title: Intern
+    organization: Example Org
+    reference: {name: Secret Ref, phone: "123"}
+  - title: Designer
+    organization: Self
+
+targeting:
+  role_families:
+    - {key: ai_ml_engineer, label: AI/ML Engineer, resume: ai-ml-engineer.pdf}
+    - {key: software_engineer, label: Software Engineer, resume: software-engineer.pdf}
+  dream_companies: [Google, NVIDIA]
+  blacklist: [Bad Corp]
+  avoid_roles: [Sales, BPO, Testing-only]
+  locations: [Hyderabad, Pune, Delhi, Bangalore, Abroad]
+  remote_ok: true
+  min_stipend_inr_per_month: 15000
+  min_ctc_lpa: 3
+
+achievements:
+  certifications:
+    - {name: Cert A, issuer: X, year: 2025}
+    - {name: Cert B, issuer: Y, year: null}
+
+settings:
+  submitting: never
+  daily_limits: {linkedin: 1, internshala: 5}
+  auto_queue_per_run: 2
+  min_match_score: 0.55
+
+private:
+  - identity.email
+  - identity.phone
+  - identity.address
+  - identity.date_of_birth
+  - education.registration_no
+  - school
+  - experience.reference

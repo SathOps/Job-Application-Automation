@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "name": "Job Applications: Fill",
+  "version": "0.1.0",
+  "description": "Fills the job application on this page from your local Job Applications app. You review and submit.",
+  "action": {
+    "default_title": "Fill this application",
+    "default_popup": "popup.html"
+  },
+  "permissions": ["activeTab", "scripting", "storage", "tabs"],
+  "host_permissions": [
+    "http://127.0.0.1:8000/*",
+    "http://localhost:8000/*",
+    "https://*.greenhouse.io/*",
+    "https://jobs.lever.co/*",
+    "https://jobs.ashbyhq.com/*",
+    "https://*.myworkdayjobs.com/*",
+    "https://*.smartrecruiters.com/*"
+  ]
+}

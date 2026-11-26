@@ -1,0 +1,27 @@
+# Personal data: never commit
+data/profile.yaml
+data/*.db
+data/*.db-*
+data/jd_corpus.json
+resumes/*
+!resumes/.gitkeep
+certificates/*
+!certificates/.gitkeep
+INTAKE.md
+ABOUT_ME.md
+.env
+backups/
+backend/tests/personal/
+.claude/settings.local.json
+
+# Build & tooling
+backend/.venv/
+__pycache__/
+.pytest_cache/
+frontend/node_modules/
+frontend/dist/
+*.tsbuildinfo
+.DS_Store
+data/browser-profile/
+data/screenshots/
+data/logs/

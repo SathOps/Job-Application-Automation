@@ -1,0 +1,392 @@
+"""API for the Chrome extension ("Fill" button in your own Chrome).
+
+The extension reads the form on the page you have open, asks this API what to put in each field, fills it in,
+and reports back when you submit. Everything happens in your own browser session, one page at a time, only when
+you click: the app never drives your logged-in accounts.
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, urlparse
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field as PField
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, selectinload
+
+from app import tracker
+from app.api import get_session, get_settings
+from app.apply.answers import AnswerEngine, AnswerWriter, JobContext
+from app.apply.fill import choose_option
+from app.apply.formscan import Field
+from app.apply.platforms import fill_method
+from app.config import Settings
+from app.filters import INDIA
+from app.matcher import gemini_settings
+from app.models import AppSetting, AppStatus, Application, Job, JobStatus, utcnow
+from app.profile import Profile, load_profile_with_raw
+
+router = APIRouter(prefix="/api/assist")
+EXTENSION_VERSION = "0.1.0"
+
+
+# ----------------------------------------------------------------------------- page ↔ application matching
+
+def page_ids(url: str) -> dict[str, str]:
+    """Job ids a page URL carries, per site."""
+    u = urlparse(url)
+    host = u.netloc.lower().removeprefix("www.")
+    path = u.path
+    q = parse_qs(u.query)
+    out: dict[str, str] = {}
+    if host.endswith("linkedin.com"):
+        m = re.search(r"/jobs/view/(?:[^/]*?-)?(\d{6,})", path) or re.search(r"(\d{6,})", (q.get("currentJobId") or [""])[0])
+        if m:
+            out["linkedin"] = m.group(1)
+    elif host.endswith("internshala.com"):
+        m = re.search(r"(\d{6,})/?$", path) or re.search(r"/(?:application|apply)/[^/]*?(\d{6,})", path)
+        if m:
+            out["internshala_tail"] = m.group(1)
+    elif host.endswith("wellfound.com") or host.endswith("angel.co"):
+        m = re.search(r"/jobs/(\d+)", path) or re.search(r"(\d+)", (q.get("job_listing_id") or [""])[0])
+        if m:
+            out["wellfound"] = m.group(1)
+    elif host.endswith("unstop.com"):
+        m = re.search(r"-(\d{5,})/?(?:$|/)", path)
+        if m:
+            out["unstop"] = m.group(1)
+    elif "greenhouse.io" in host:
+        m = re.search(r"/([\w-]+)/jobs/(\d+)", path)
+        if m:
+            out["greenhouse"] = f"{m.group(1)}:{m.group(2)}"
+        elif q.get("for") and q.get("token"):
+            out["greenhouse"] = f"{q['for'][0]}:{q['token'][0]}"
+    elif host == "jobs.lever.co":
+        m = re.match(r"/([\w-]+)/([0-9a-f-]{36})", path)
+        if m:
+            out["lever"] = f"{m.group(1)}:{m.group(2)}"
+    elif host == "jobs.ashbyhq.com":
+        m = re.match(r"/([\w.-]+)/([0-9a-f-]{36})", path)
+        if m:
+            out["ashby"] = f"{m.group(1)}:{m.group(2)}"
+    elif host.endswith("smartrecruiters.com"):
+        m = re.match(r"/([\w.-]+)/(\d{6,})", path)
+        if m:
+            out["smartrecruiters"] = f"{m.group(1)}:{m.group(2)}"
+    return out
+
+
+SITE_SOURCES = {"smartrecruiters.com": "smartrecruiters", "myworkdayjobs.com": "workday", "myworkday.com": "workday",
+                "greenhouse.io": "greenhouse", "lever.co": "lever", "ashbyhq.com": "ashby", "linkedin.com": "linkedin",
+                "internshala.com": "internshala", "unstop.com": "unstop", "wellfound.com": "wellfound"}
+
+
+def _words(s: str) -> str:
+    return " " + re.sub(r"[^a-z0-9]+", " ", (s or "").lower()).strip() + " "
+
+
+def find_by_title(session: Session, url: str, page_title: str) -> Job | None:
+    """Application forms often live at a different address than the job (e.g. SmartRecruiters' 'I'm interested'
+    page): fall back to the queued job from the same site whose title is in the page title."""
+    host = urlparse(url).netloc.lower()
+    source = next((src for dom, src in SITE_SOURCES.items() if host.endswith(dom)), None)
+    title = _words(page_title)
+    if not source or len(title.strip()) < 4:
+        return None
+    jobs = session.scalars(select(Job).where(Job.source == source, Job.status == JobStatus.APPLIED)).all()
+    hits = [j for j in jobs if len(j.title) >= 4 and _words(j.title) in title]
+    if len(hits) > 1:
+        hits = [j for j in hits if _words(j.company).strip() and any(w in title for w in _words(j.company).split())] or hits
+    return hits[0] if len(hits) == 1 else None
+
+
+def _norm(url: str) -> str:
+    u = urlparse(url)
+    return (u.netloc.lower().removeprefix("www.") + u.path.rstrip("/")).lower()
+
+
+def find_job(session: Session, url: str, page_title: str = "") -> Job | None:
+    ids = page_ids(url)
+    for source in ("linkedin", "wellfound", "unstop", "greenhouse", "lever", "ashby", "smartrecruiters"):
+        if source in ids:
+            job = session.scalar(select(Job).where(Job.source == source, Job.external_id == ids[source]))
+            if job:
+                return job
+    if "internshala_tail" in ids:
+        job = session.scalar(select(Job).where(Job.source == "internshala", Job.url.like(f"%{ids['internshala_tail']}")))
+        if job:
+            return job
+    target = _norm(url)
+    for job in session.scalars(select(Job).where(Job.status.in_([JobStatus.APPLIED, JobStatus.MATCHED]))):
+        if target and target in {_norm(job.url or ""), _norm(job.apply_url or "")}:
+            return job
+    return find_by_title(session, url, page_title) if page_title else None
+
+
+# ----------------------------------------------------------------------------- helpers
+
+def _touch(session: Session) -> None:
+    row = session.get(AppSetting, "extension_last_seen")
+    now = utcnow().isoformat()
+    if row:
+        row.value = now
+    else:
+        session.add(AppSetting(key="extension_last_seen", value=now))
+
+
+def _writer(request: Request, raw: dict, session: Session) -> AnswerWriter | None:
+    cfg = gemini_settings()
+    if not cfg["api_key"]:
+        return None
+    w = getattr(request.app.state, "assist_writer", None)
+    if w is None:
+        try:
+            w = AnswerWriter(raw, session, api_key=cfg["api_key"], model=cfg["model"], daily_limit=cfg["daily_limit"])
+        except Exception:  # noqa: BLE001  (no network / bad key): fill without AI
+            return None
+        request.app.state.assist_writer = w
+    w.session = session
+    return w
+
+
+def _resume_for(profile: Profile, raw: dict, job: Job | None, page_title: str) -> str | None:
+    fam = profile.family(job.role_family) if job and job.role_family else None
+    if fam is None:
+        title = page_title.lower()
+        kw = (raw.get("search") or {}).get("keywords") or {}
+        for f in profile.targeting.role_families:
+            if any(k.lower() in title for k in kw.get(f.key, [])):
+                fam = f
+                break
+    fam = fam or (profile.targeting.role_families[0] if profile.targeting.role_families else None)
+    return fam.resume if fam else None
+
+
+def daily_limits(raw: dict) -> dict[str, int]:
+    return {k: int(v) for k, v in ((raw.get("settings") or {}).get("daily_limits") or {}).items()}
+
+
+def submitted_today(session: Session) -> dict[str, int]:
+    # submitted_at is stored as naive UTC: compare against your local midnight, converted to UTC
+    local_midnight = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
+    start = local_midnight.astimezone(UTC).replace(tzinfo=None)
+    rows = session.execute(
+        select(Job.source, func.count()).join(Application)
+        .where(Application.submitted_at >= start).group_by(Job.source)).all()
+    return dict(rows)
+
+
+# ----------------------------------------------------------------------------- schemas
+
+class FieldIn(BaseModel):
+    key: str
+    label: str = ""
+    kind: str = "text"
+    required: bool = False
+    id: str | None = None
+    name: str | None = None
+    options: list[str] = []
+    maxlength: int | None = None
+
+
+class AnswersIn(BaseModel):
+    url: str = PField(max_length=3000)
+    page_title: str = PField(default="", max_length=500)
+    page_text: str = PField(default="", max_length=20000)
+    fields: list[FieldIn] = PField(max_length=300)
+
+
+class LearnIn(BaseModel):
+    application_id: int | None = None
+    answers: list[dict[str, str]] = PField(default_factory=list, max_length=100)  # [{label, value}]
+
+
+class SubmittedIn(BaseModel):
+    application_id: int | None = None
+    url: str | None = None
+    page_title: str | None = None
+
+
+# ----------------------------------------------------------------------------- endpoints
+
+@router.get("/ping")
+def ping(session: Session = Depends(get_session), settings: Settings = Depends(get_settings)) -> dict:
+    _touch(session)
+    profile, _ = load_profile_with_raw(settings.profile_path)
+    return {"ok": True, "version": EXTENSION_VERSION, "name": profile.identity.preferred_name or profile.identity.first_name}
+
+
+@router.post("/match")
+def match(body: SubmittedIn, session: Session = Depends(get_session)) -> dict:
+    _touch(session)
+    job = find_job(session, body.url or "", body.page_title or "")
+    if job is None:
+        return {"matched": False}
+    app = job.application
+    return {"matched": True, "job_id": job.id, "application_id": app.id if app else None, "company": job.company,
+            "title": job.title, "status": app.status.value if app else job.status.value}
+
+
+@router.post("/answers")
+def answers(body: AnswersIn, request: Request, session: Session = Depends(get_session),
+            settings: Settings = Depends(get_settings)) -> dict[str, Any]:
+    """What to put in each field of the page you're on. Fields with no answer come back as `unresolved`."""
+    _touch(session)
+    profile, raw = load_profile_with_raw(settings.profile_path)
+    job = find_job(session, body.url, body.page_title or "")
+    app = job.application if job else None
+    if job:
+        ctx = JobContext(job.company, job.title, job.location or "", job.description or "", job.job_type.value,
+                         bool(INDIA.search(job.location or "")))
+    else:
+        text = f"{body.page_title}\n{body.page_text[:3000]}"
+        ctx = JobContext(body.page_title.split(" - ")[-1].strip() or "this company", body.page_title, "",
+                         body.page_text[:3000], "internship" if re.search(r"\bintern", text, re.I) else "unknown",
+                         is_india=bool(INDIA.search(text)) or not re.search(r"united states|\bUSA\b|\bUK\b|europe", text))
+    engine = AnswerEngine(profile, raw, session, ctx, _writer(request, raw, session))
+    resume = _resume_for(profile, raw, job, body.page_title)
+    out, unresolved = [], []
+    for fin in body.fields:
+        f = Field(key=fin.key, label=fin.label, kind=fin.kind, required=fin.required, id=fin.id, name=fin.name,
+                  options=fin.options, maxlength=fin.maxlength)
+        ans = engine.answer(f)
+        if ans is None:
+            if f.required or f.kind in ("text", "textarea", "select", "radio", "combobox", "checkbox_group"):
+                unresolved.append({"key": f.key, "label": f.clean_label, "required": f.required})
+            continue
+        value = ans.value
+        if value == "RESUME":
+            if not resume or not (settings.resumes_dir / resume).is_file():
+                unresolved.append({"key": f.key, "label": f.clean_label or "Resume", "required": f.required})
+                continue
+            out.append({"key": f.key, "kind": "file", "resume": resume, "source": "resume"})
+            continue
+        if f.kind in ("select", "radio") and f.options:
+            pick = choose_option(f.options, value)
+            if pick is None:
+                unresolved.append({"key": f.key, "label": f.clean_label, "required": f.required})
+                continue
+            value = pick
+        elif f.kind == "checkbox_group" and f.options:
+            wanted = value if isinstance(value, list) else [v.strip() for v in str(value).split(";")]
+            picks = [p for p in (choose_option(f.options, w) for w in wanted) if p]
+            if not picks:
+                unresolved.append({"key": f.key, "label": f.clean_label, "required": f.required})
+                continue
+            value = picks
+        elif f.kind == "combobox":
+            if isinstance(value, dict):
+                value = {"type": value.get("type"), "want": value.get("want") or [value.get("type")],
+                         "fallback": value.get("fallback")}
+            else:
+                value = {"type": None, "want": value if isinstance(value, list) else [value], "fallback": None}
+        elif isinstance(value, list):
+            value = value[0] if value else ""
+        elif isinstance(value, dict):
+            value = (value.get("want") or [value.get("type", "")])[0]
+        out.append({"key": f.key, "kind": f.kind, "value": value, "source": ans.source, "note": ans.note})
+
+    if app and unresolved:
+        for u in unresolved:
+            if u["label"]:
+                tracker.record_question(session, u["label"], application=app)
+    return {
+        "application_id": app.id if app else None,
+        "job": {"company": job.company, "title": job.title} if job else None,
+        "answers": out,
+        "unresolved": unresolved,
+        "ai": engine.ai_calls > 0,
+    }
+
+
+@router.get("/resume/{name}")
+def resume(name: str, settings: Settings = Depends(get_settings)):
+    profile, _ = load_profile_with_raw(settings.profile_path)
+    allowed = {f.resume for f in profile.targeting.role_families}
+    if name not in allowed:
+        raise HTTPException(404, "Not one of your resumes")
+    path = (settings.resumes_dir / name).resolve()
+    if not path.is_file() or settings.resumes_dir.resolve() not in path.parents:
+        raise HTTPException(404, "Resume file missing")
+    return FileResponse(path, media_type="application/pdf", filename=name)
+
+
+@router.post("/learn")
+def learn(body: LearnIn, session: Session = Depends(get_session)) -> dict:
+    """Save answers you typed yourself for questions the app didn't know, so next time it does."""
+    saved = 0
+    for a in body.answers:
+        label, value = (a.get("label") or "").strip(), (a.get("value") or "").strip()
+        if not label or not value or len(label) > 1000:
+            continue
+        q = tracker.record_question(session, label)
+        tracker.answer_question(session, q, value[:8000])
+        saved += 1
+    return {"saved": saved}
+
+
+@router.post("/submitted")
+def submitted(body: SubmittedIn, session: Session = Depends(get_session),
+              settings: Settings = Depends(get_settings)) -> dict:
+    """You pressed Submit on the site: record it (creating a tracker entry if the job wasn't known)."""
+    _touch(session)
+    profile, _ = load_profile_with_raw(settings.profile_path)
+    app = session.get(Application, body.application_id) if body.application_id else None
+    if app is None and body.url:
+        job = find_job(session, body.url, body.page_title or "")
+        if job is None:
+            host = urlparse(body.url).netloc.lower().removeprefix("www.")
+            source = next((s for s in ("linkedin", "internshala", "wellfound", "unstop", "naukri", "greenhouse", "lever",
+                                       "ashby", "workday", "smartrecruiters") if s in host), "other")
+            title = (body.page_title or "Application").strip()[:300]
+            job, _ = tracker.upsert_job(session, source=source, external_id=None, url=body.url, company=host,
+                                        title=title, status=JobStatus.MATCHED)
+        app = job.application or tracker.create_application(session, job, profile)
+    if app is None:
+        raise HTTPException(404, "Couldn't tell which application this was")
+    if app.status != AppStatus.SUBMITTED:
+        tracker.set_status(session, app, AppStatus.SUBMITTED, "You submitted it (Chrome extension)", force=True)
+    return {"application_id": app.id, "status": app.status.value}
+
+
+@router.get("/next")
+def next_job(session: Session = Depends(get_session), settings: Settings = Depends(get_settings),
+             skip: str = "") -> dict:
+    """The best queued job to apply to with the extension, respecting your per-site daily limits."""
+    _, raw = load_profile_with_raw(settings.profile_path)
+    limits = daily_limits(raw)
+    done = submitted_today(session)
+    full = {s for s, n in limits.items() if n and done.get(s, 0) >= n}
+    skip_ids = {int(x) for x in skip.split(",") if x.isdigit()}
+    apps = session.scalars(
+        select(Application).join(Application.job).options(selectinload(Application.job))
+        .where(Application.status == AppStatus.QUEUED).order_by(Job.priority.desc().nulls_last(), Application.id)
+    ).all()
+    waiting = [a for a in apps if fill_method(a.job) == "extension" and a.id not in skip_ids]
+    for a in waiting:
+        if a.job.source in full:
+            continue
+        return {"application_id": a.id, "url": a.job.url, "company": a.job.company, "title": a.job.title,
+                "source": a.job.source, "remaining": len(waiting), "today": done, "limits": limits}
+    return {"application_id": None, "remaining": len(waiting), "today": done, "limits": limits,
+            "reason": "Daily limits reached for every site with jobs waiting" if waiting else "Nothing waiting"}
+
+
+@router.get("/status")
+def status(session: Session = Depends(get_session), settings: Settings = Depends(get_settings)) -> dict:
+    """For the dashboard: is the extension connected, how many jobs wait for it, today's counts vs limits."""
+    _, raw = load_profile_with_raw(settings.profile_path)
+    row = session.get(AppSetting, "extension_last_seen")
+    apps = session.scalars(select(Application).join(Application.job).options(selectinload(Application.job))
+                           .where(Application.status == AppStatus.QUEUED)).all()
+    waiting: dict[str, int] = {}
+    for a in apps:
+        if fill_method(a.job) == "extension":
+            waiting[a.job.source] = waiting.get(a.job.source, 0) + 1
+    return {"last_seen": row.value if row else None, "waiting": waiting, "today": submitted_today(session),
+            "limits": daily_limits(raw), "extension_dir": str(Path(settings.project_root) / "extension")}

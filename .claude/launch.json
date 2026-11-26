@@ -1,0 +1,23 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "dashboard-demo",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": [
+        "-c",
+        "cd backend && JOBAPP_DB=../data/demo.db uv run uvicorn app.main:create_app --factory --port 8010"
+      ],
+      "port": 8010
+    },
+    {
+      "name": "dashboard",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": [
+        "-c",
+        "cd backend && uv run uvicorn app.main:create_app --factory --port 8000"
+      ],
+      "port": 8000
+    }
+  ]
+}

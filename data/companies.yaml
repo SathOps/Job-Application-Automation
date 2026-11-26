@@ -1,0 +1,843 @@
+# Company career sites the job finder checks. Boards verified on 2026-11-21 and 2026-11-26.
+# Add a company: find its careers page, check which system it runs on (the URL usually tells you),
+# and add its board id. Set `enabled: false` to pause one without deleting it.
+#   greenhouse: boards.greenhouse.io/<token>      lever: jobs.lever.co/<token>
+#   ashby: jobs.ashbyhq.com/<token>               smartrecruiters: jobs.smartrecruiters.com/<token>
+#   workday: <tenant>.wdN.myworkdayjobs.com/<site>  -> host + site
+# Google and Apple run their own career systems with no public job list, so they aren't here yet.
+boards:
+  greenhouse:
+    - {name: Riot Games, token: riotgames}
+    - {name: Samsara, token: samsara}
+    - {name: GitLab, token: gitlab}
+    - {name: Zscaler, token: zscaler}
+    - {name: Affirm, token: affirm}
+    - {name: Coinbase, token: coinbase}
+    - {name: Stripe, token: stripe}
+    - {name: Databricks, token: databricks}
+    - {name: Pure Storage, token: purestorage}
+    - {name: Reddit, token: reddit}
+    - {name: Okta, token: okta}
+    - {name: Twilio, token: twilio}
+    - {name: Instacart, token: instacart}
+    - {name: Pinterest, token: pinterest}
+    - {name: MongoDB, token: mongodb}
+    - {name: Fivetran, token: fivetran}
+    - {name: Datadog, token: datadog}
+    - {name: Rubrik, token: rubrik}
+    - {name: Anthropic, token: anthropic}
+    - {name: Dropbox, token: dropbox}
+    - {name: Sigmoid, token: sigmoid}
+    - {name: InMobi, token: inmobi}
+    - {name: HighRadius, token: highradius}
+    - {name: Razorpay, token: razorpaysoftwareprivatelimited}
+    - {name: HackerRank, token: hackerrank}
+    - {name: Elastic, token: elastic}
+    - {name: Druva, token: druva}
+    - {name: Airbnb, token: airbnb}
+    - {name: Discord, token: discord}
+    - {name: Groww, token: groww}
+    - {name: Observe.AI, token: observeai}
+    - {name: New Relic, token: newrelic}
+    - {name: Coursera, token: coursera}
+    - {name: WPP, token: wpp}
+    - {name: Point72, token: point72}
+    - {name: Coupang, token: coupang}
+    - {name: Smartsheet, token: smartsheet}
+    - {name: Netradyne, token: netradyne}
+    - {name: OneTrust, token: onetrust}
+    - {name: NICE, token: nice}
+    - {name: Toast, token: toast}
+    - {name: Netskope, token: netskope}
+    - {name: Graphcore, token: graphcore}
+    - {name: Five9, token: five9}
+    - {name: Karya, token: karya}
+    - {name: Bitwarden, token: bitwarden}
+    - {name: ZoomInfo, token: zoominfo}
+    - {name: Zocdoc, token: zocdoc}
+    - {name: Agoda, token: agoda}
+    - {name: Scopely, token: scopely}
+    - {name: CloudSEK, token: cloudsek}
+    - {name: Truecaller, token: truecaller}
+    - {name: Roblox, token: roblox}
+    - {name: Glance, token: glance}
+    - {name: TripActions, token: tripactions}
+    - {name: Graviton Research Capital, token: gravitonresearchcapital}
+    - {name: Tower Research Capital, token: towerresearchcapital}
+    - {name: Sumo Logic, token: sumologic}
+    - {name: Abnormal Security, token: abnormalsecurity}
+    - {name: AQR, token: aqr}
+    - {name: WorldQuant, token: worldquant}
+    - {name: Zuora, token: zuora}
+    - {name: SingleStore, token: singlestore}
+    - {name: Starburst, token: starburst}
+    - {name: Taboola, token: taboola}
+    - {name: Vonage, token: vonage}
+    - {name: GoDaddy, token: godaddy}
+    - {name: Apollo.io, token: apolloio}
+    - {name: Deliveroo, token: deliveroo}
+    - {name: Bloomreach, token: bloomreach}
+    - {name: Together AI, token: togetherai}
+    - {name: Mixpanel, token: mixpanel}
+    - {name: Yugabyte, token: yugabyte}
+    - {name: Neo4j, token: neo4j}
+    - {name: Binance, token: binance}
+    - {name: Wrike, token: wrike}
+    - {name: Tenstorrent, token: tenstorrent}
+    - {name: AppsFlyer, token: appsflyer}
+    - {name: Fastly, token: fastly}
+    - {name: LaunchDarkly, token: launchdarkly}
+    - {name: Jump Trading, token: jumptrading}
+    - {name: Ping Identity, token: pingidentity}
+    - {name: Figma, token: figma}
+    - {name: Adyen, token: adyen}
+    - {name: Waymo, token: waymo}
+    - {name: Chainguard, token: chainguard}
+    - {name: Verve, token: verve}
+    - {name: Take-Two, token: taketwo}
+    - {name: Orca Security, token: orcasecurity}
+    - {name: Rockstar Games, token: rockstargames}
+    - {name: Cresta, token: cresta}
+    - {name: Labelbox, token: labelbox}
+    - {name: Duolingo, token: duolingo}
+    - {name: Salesloft, token: salesloft}
+    - {name: Block, token: block}
+    - {name: Skillsoft, token: skillsoft}
+    - {name: Bugcrowd, token: bugcrowd}
+    - {name: Moloco, token: moloco}
+    - {name: Scale AI, token: scaleai}
+    - {name: Grafana Labs, token: grafanalabs}
+    - {name: The Trade Desk, token: thetradedesk}
+    - {name: Vectara, token: vectara}
+    - {name: CoreWeave, token: coreweave}
+    - {name: Dataiku, token: dataiku}
+    - {name: Galileo, token: galileo}
+    - {name: Airtable, token: airtable}
+    - {name: Vercel, token: vercel}
+    - {name: Netlify, token: netlify}
+    - {name: PlanetScale, token: planetscale}
+    - {name: Calendly, token: calendly}
+    - {name: Udemy, token: udemy}
+    - {name: Make, token: make}
+    - {name: Slice, token: slice}
+    - {name: JetBrains, token: jetbrains}
+    - {name: Porter, token: porter}
+    - {name: Cloudflare, token: cloudflare}
+    - {name: Lyft, token: lyft}
+    - {name: Trivago, token: trivago}
+    - {name: Intercom, token: intercom}
+    - {name: PagerDuty, token: pagerduty}
+    - {name: Braze, token: braze}
+    - {name: Honeycomb, token: honeycomb}
+    - {name: Brex, token: brex}
+    - {name: Collibra, token: collibra}
+    - {name: Dremio, token: dremio}
+    - {name: Chime, token: chime}
+    - {name: Mercury, token: mercury}
+    - {name: Robinhood, token: robinhood}
+    - {name: Consensys, token: consensys}
+    - {name: Monzo, token: monzo}
+    - {name: N26, token: n26}
+    - {name: Fireblocks, token: fireblocks}
+    - {name: SoFi, token: sofi}
+    - {name: Gusto, token: gusto}
+    - {name: Remote, token: remote}
+    - {name: Gemini, token: gemini}
+    - {name: Ripple, token: ripple}
+    - {name: Greenhouse, token: greenhouse}
+    - {name: Lattice, token: lattice}
+    - {name: Peloton, token: peloton}
+    - {name: Degreed, token: degreed}
+    - {name: Udacity, token: udacity}
+    - {name: Kickstarter, token: kickstarter}
+    - {name: Medium, token: medium}
+    - {name: Calm, token: calm}
+    - {name: Doximity, token: doximity}
+    - {name: Freenome, token: freenome}
+    - {name: Oura, token: oura}
+    - {name: DataCamp, token: datacamp}
+    - {name: Baidu, token: baidu}
+    - {name: Krafton, token: krafton}
+    - {name: Motional, token: motional}
+    - {name: Nuro, token: nuro}
+    - {name: SpaceX, token: spacex}
+    - {name: Canonical, token: canonical}
+    - {name: HeyGen, token: heygen}
+    - {name: Udio, token: udio}
+    - {name: Asana, token: asana}
+    - {name: Pendo, token: pendo}
+    - {name: AssemblyAI, token: assemblyai}
+    - {name: Speechmatics, token: speechmatics}
+    - {name: Cornerstone, token: cornerstone}
+    - {name: Typeface, token: typeface}
+    - {name: Descript, token: descript}
+    - {name: Tavily, token: tavily}
+    - {name: Alloy, token: alloy}
+    - {name: Riskified, token: riskified}
+    - {name: ComplyAdvantage, token: complyadvantage}
+    - {name: Torq, token: torq}
+    - {name: Tines, token: tines}
+    - {name: Feedzai, token: feedzai}
+    - {name: Dashlane, token: dashlane}
+    - {name: Tailscale, token: tailscale}
+    - {name: Huntress, token: huntress}
+    - {name: Lithic, token: lithic}
+    - {name: Expel, token: expel}
+    - {name: Ketch, token: ketch}
+    - {name: Osano, token: osano}
+    - {name: Synack, token: synack}
+    - {name: Forter, token: forter}
+    - {name: Descope, token: descope}
+    - {name: BigID, token: bigid}
+    - {name: Lightmatter, token: lightmatter}
+    - {name: Clear, token: clear}
+    - {name: Elsevier, token: elsevier}
+    - {name: Ogilvy, token: ogilvy}
+    - {name: Liftoff, token: liftoff}
+    - {name: Branch, token: branch}
+    - {name: AppLovin, token: applovin}
+    - {name: Airship, token: airship}
+    - {name: Bandwidth, token: bandwidth}
+    - {name: Bird, token: bird}
+    - {name: Squarespace, token: squarespace}
+    - {name: Contentful, token: contentful}
+    - {name: Thrive, token: thrive}
+    - {name: Storyblok, token: storyblok}
+    - {name: Pantheon, token: pantheon}
+    - {name: Algolia, token: algolia}
+    - {name: Imbue, token: imbue}
+    - {name: Acquia, token: acquia}
+    - {name: Island, token: island}
+    - {name: Inflection AI, token: inflectionai}
+    - {name: Stability AI, token: stabilityai}
+    - {name: Snorkel AI, token: snorkelai}
+    - {name: Arize AI, token: arizeai}
+    - {name: Khan Academy, token: khanacademy}
+    - {name: Sigma Computing, token: sigmacomputing}
+    - {name: Akuna Capital, token: akunacapital}
+    - {name: Jane Street, token: janestreet}
+    - {name: Cockroach Labs, token: cockroachlabs}
+    - {name: Flow Traders, token: flowtraders}
+    - {name: Culture Amp, token: cultureamp}
+    - {name: Ginkgo Bioworks, token: ginkgobioworks}
+    - {name: Clover Health, token: cloverhealth}
+    - {name: Epic Games, token: epicgames}
+    - {name: Flatiron Health, token: flatironhealth}
+    - {name: Rocket Lab, token: rocketlab}
+    - {name: Figure AI, token: figureai}
+    - {name: Otter.ai, token: otterai}
+    - {name: Samsung Semiconductor, token: samsungsemiconductor}
+    - {name: Locus Robotics, token: locusrobotics}
+    - {name: Treasury Prime, token: treasuryprime}
+    - {name: Man Group, token: mangroup}
+    - {name: Agility Robotics, token: agilityrobotics}
+    - {name: Bill.com, token: billcom}
+    - {name: Keeper Security, token: keepersecurity}
+    - {name: AB InBev, token: abinbev}
+    - {name: Cato Networks, token: catonetworks}
+    - {name: Instawork, token: instawork}
+    - {name: Prodigal, token: prodigal}
+    - {name: Flexport, token: flexport}
+    - {name: Xendit, token: xendit}
+    - {name: Alpaca, token: alpaca}
+    - {name: Faire, token: faire}
+    - {name: Checkr, token: checkr}
+    - {name: Nabis, token: nabis}
+    - {name: Astranis, token: astranis}
+    - {name: Sendbird, token: sendbird}
+    - {name: Qventus, token: qventus}
+    - {name: Ophelia, token: ophelia}
+    - {name: Pelago, token: pelago}
+    - {name: Postscript, token: postscript}
+    - {name: Odeko, token: odeko}
+    - {name: Prolific, token: prolific}
+    - {name: Tempo, token: tempo}
+    - {name: Lob, token: lob}
+    - {name: Bitmovin, token: bitmovin}
+    - {name: Recidiviz, token: recidiviz}
+    - {name: PicnicAI, token: picnicai}
+    - {name: Prospa, token: prospa}
+    - {name: GiveCampus, token: givecampus}
+    - {name: Albedo, token: albedo}
+    - {name: Icarus, token: icarus}
+    - {name: Legalist, token: legalist}
+    - {name: AON3D, token: aon3d}
+    - {name: Coast, token: coast}
+    - {name: Swayable, token: swayable}
+    - {name: Axle, token: axle}
+    - {name: CarbonChain, token: carbonchain}
+    - {name: Haven, token: haven}
+    - {name: Reflex, token: reflex}
+    - {name: Dots 💸, token: dots}
+    - {name: Diligent, token: diligent}
+    - {name: Momentic, token: momentic}
+    - {name: GOAT Group, token: goatgroup}
+    - {name: Modern Health, token: modernhealth}
+    - {name: Human Interest, token: humaninterest}
+    - {name: Nira Energy, token: niraenergy}
+    - {name: May Mobility, token: maymobility}
+    - {name: Meru Health, token: meruhealth}
+    - {name: Pair Team, token: pairteam}
+    - {name: Nova Credit, token: novacredit}
+    - {name: General Proximity, token: generalproximity}
+    - {name: Orbital Operations, token: orbitaloperations}
+  lever:
+    - {name: Paytm, token: paytm}
+    - {name: Meesho, token: meesho}
+    - {name: Zeta, token: zeta}
+    - {name: Mindtickle, token: mindtickle}
+    - {name: CRED, token: cred}
+    - {name: Hevo Data, token: hevodata}
+    - {name: Extreme Networks, token: extremenetworks}
+    - {name: Veeva, token: veeva}
+    - {name: Dozee, token: dozee}
+    - {name: Saviynt, token: saviynt}
+    - {name: Fampay, token: fampay}
+    - {name: 100ms, token: 100ms}
+    - {name: Outreach, token: outreach}
+    - {name: Pocket FM, token: pocketfm}
+    - {name: Spotify, token: spotify}
+    - {name: BlaBlaCar, token: blablacar}
+    - {name: Vogo, token: vogo}
+    - {name: Contentsquare, token: contentsquare}
+    - {name: Brilliant, token: brilliant}
+    - {name: Zoox, token: zoox}
+    - {name: Palantir, token: palantir}
+    - {name: WalkMe, token: walkme}
+    - {name: TrustArc, token: trustarc}
+    - {name: Cloudinary, token: cloudinary}
+    - {name: Kinsta, token: kinsta}
+    - {name: Jam City, token: jamcity}
+    - {name: People+ai, token: people-ai}
+    - {name: doola, token: doola}
+    - {name: Tovala, token: tovala}
+    - {name: Snappr, token: snappr}
+    - {name: CaptivateIQ, token: captivateiq}
+    - {name: Mashgin, token: mashgin}
+    - {name: Gridware, token: gridware}
+    - {name: Quartzy, token: quartzy}
+    - {name: VergeSense, token: vergesense}
+    - {name: Prosper, token: prosper}
+    - {name: Zippi, token: zippi}
+    - {name: Thunkable, token: thunkable}
+    - {name: PostEra, token: postera}
+    - {name: Skyways, token: skyways}
+    - {name: Bolster, token: bolster}
+    - {name: Mytos, token: mytos}
+    - {name: Handoff, token: handoff}
+    - {name: Epsilon3, token: epsilon3}
+    - {name: Canary Technologies, token: canarytechnologies}
+    - {name: Multiply Labs, token: multiplylabs}
+  ashby:
+    - {name: OpenAI, token: openai}
+    - {name: Harvey, token: harvey}
+    - {name: ClickHouse, token: clickhouse}
+    - {name: Ramp, token: ramp}
+    - {name: Plaid, token: plaid}
+    - {name: Cohere, token: cohere}
+    - {name: ElevenLabs, token: elevenlabs}
+    - {name: Notion, token: notion}
+    - {name: Perplexity, token: perplexity}
+    - {name: Supabase, token: supabase}
+    - {name: Vanta, token: vanta}
+    - {name: Cursor, token: cursor}
+    - {name: Sarvam AI, token: sarvam}
+    - {name: Hex, token: hex}
+    - {name: Sentry, token: sentry}
+    - {name: Replit, token: replit}
+    - {name: LangChain, token: langchain}
+    - {name: Linear, token: linear}
+    - {name: Snyk, token: snyk}
+    - {name: Atlan, token: atlan}
+    - {name: Pinecone, token: pinecone}
+    - {name: Composio, token: composio}
+    - {name: Lovable, token: lovable}
+    - {name: PostHog, token: posthog}
+    - {name: CynLr, token: cynlr}
+    - {name: Inovalon, token: inovalon}
+    - {name: Vultr, token: vultr}
+    - {name: Airwallex, token: airwallex}
+    - {name: Kong, token: kong}
+    - {name: Plane, token: plane}
+    - {name: Snowflake, token: snowflake}
+    - {name: Cerebras, token: cerebras}
+    - {name: SpotDraft, token: spotdraft}
+    - {name: Skyflow, token: skyflow}
+    - {name: Anyscale, token: anyscale}
+    - {name: CodeRabbit, token: coderabbit}
+    - {name: Socure, token: socure}
+    - {name: HackerOne, token: hackerone}
+    - {name: Cognition, token: cognition}
+    - {name: Amplitude, token: amplitude}
+    - {name: Redis, token: redis}
+    - {name: Passage, token: passage}
+    - {name: Axelera, token: axelera}
+    - {name: Writer, token: writer}
+    - {name: Zapier, token: zapier}
+    - {name: Benchling, token: benchling}
+    - {name: Thoughtworks, token: thoughtworks}
+    - {name: Deepgram, token: deepgram}
+    - {name: Exa, token: exa}
+    - {name: Sardine, token: sardine}
+    - {name: d-Matrix, token: d-matrix}
+    - {name: Midjourney, token: midjourney}
+    - {name: Runway, token: runway}
+    - {name: Synthesia, token: synthesia}
+    - {name: DeepL, token: deepl}
+    - {name: Modal, token: modal}
+    - {name: Baseten, token: baseten}
+    - {name: Lambda, token: lambda}
+    - {name: Weaviate, token: weaviate}
+    - {name: Unstructured, token: unstructured}
+    - {name: LlamaIndex, token: llamaindex}
+    - {name: Clerk, token: clerk}
+    - {name: n8n, token: n8n}
+    - {name: Brainly, token: brainly}
+    - {name: Miro, token: miro}
+    - {name: Iterable, token: iterable}
+    - {name: FullStory, token: fullstory}
+    - {name: Airbyte, token: airbyte}
+    - {name: Sisense, token: sisense}
+    - {name: Hightouch, token: hightouch}
+    - {name: Alchemy, token: alchemy}
+    - {name: Circle, token: circle}
+    - {name: Nubank, token: nubank}
+    - {name: Xero, token: xero}
+    - {name: Docebo, token: docebo}
+    - {name: Ashby, token: ashby}
+    - {name: Substack, token: substack}
+    - {name: Oyster, token: oyster}
+    - {name: Patreon, token: patreon}
+    - {name: Whoop, token: whoop}
+    - {name: Strava, token: strava}
+    - {name: GoodRx, token: goodrx}
+    - {name: Insitro, token: insitro}
+    - {name: Supercell, token: supercell}
+    - {name: Wayve, token: wayve}
+    - {name: Render, token: render}
+    - {name: Decagon, token: decagon}
+    - {name: Docker, token: docker}
+    - {name: Abridge, token: abridge}
+    - {name: Ideogram, token: ideogram}
+    - {name: Pika, token: pika}
+    - {name: Suno, token: suno}
+    - {name: Railway, token: railway}
+    - {name: Poolside, token: poolside}
+    - {name: Factory, token: factory}
+    - {name: Sierra, token: sierra}
+    - {name: Granola, token: granola}
+    - {name: Lemlist, token: lemlist}
+    - {name: Unify, token: unify}
+    - {name: Plain, token: plain}
+    - {name: Gorgias, token: gorgias}
+    - {name: Pylon, token: pylon}
+    - {name: Crisp, token: crisp}
+    - {name: Magic, token: magic}
+    - {name: Scribe, token: scribe}
+    - {name: Arcade, token: arcade}
+    - {name: ClickUp, token: clickup}
+    - {name: Appcues, token: appcues}
+    - {name: Rasa, token: rasa}
+    - {name: Vapi, token: vapi}
+    - {name: Rev, token: rev}
+    - {name: Rime, token: rime}
+    - {name: Cartesia, token: cartesia}
+    - {name: Nomic, token: nomic}
+    - {name: Reka, token: reka}
+    - {name: Firecrawl, token: firecrawl}
+    - {name: Apify, token: apify}
+    - {name: Stigg, token: stigg}
+    - {name: Paddle, token: paddle}
+    - {name: Rillet, token: rillet}
+    - {name: Campfire, token: campfire}
+    - {name: Expensify, token: expensify}
+    - {name: Pleo, token: pleo}
+    - {name: Column, token: column}
+    - {name: Unit, token: unit}
+    - {name: Synctera, token: synctera}
+    - {name: Tango, token: tango}
+    - {name: Persona, token: persona}
+    - {name: Sift, token: sift}
+    - {name: Drata, token: drata}
+    - {name: Secureframe, token: secureframe}
+    - {name: Semgrep, token: semgrep}
+    - {name: 1Password, token: 1password}
+    - {name: Sentra, token: sentra}
+    - {name: Anrok, token: anrok}
+    - {name: WorkOS, token: workos}
+    - {name: Turnkey, token: turnkey}
+    - {name: MatX, token: matx}
+    - {name: Etched, token: etched}
+    - {name: LiveKit, token: livekit}
+    - {name: Mux, token: mux}
+    - {name: Sanity, token: sanity}
+    - {name: Webflow, token: webflow}
+    - {name: Sitecore, token: sitecore}
+    - {name: Hostinger, token: hostinger}
+    - {name: Constructor, token: constructor}
+    - {name: Dust, token: dust}
+    - {name: Warp, token: warp}
+    - {name: Socket, token: socket}
+    - {name: Hims & Hers, token: hims-and-hers}
+    - {name: Moon Active, token: moonactive}
+    - {name: Apollo GraphQL, token: apollo-graphql}
+    - {name: Luma AI, token: lumaai}
+    - {name: Ambience Healthcare, token: ambiencehealthcare}
+    - {name: Chili Piper, token: chilipiper}
+    - {name: Help Scout, token: helpscout}
+    - {name: Black Forest Labs, token: black-forest-labs}
+    - {name: Retell AI, token: retell-ai}
+    - {name: People Data Labs, token: people-data-labs}
+    - {name: Modern Treasury, token: moderntreasury}
+    - {name: Material Security, token: materialsecurity}
+    - {name: Aleph Alpha, token: alephalpha}
+    - {name: Nudge Security, token: nudgesecurity}
+    - {name: Relevance AI, token: relevanceai}
+    - {name: Reflection AI, token: reflectionai}
+    - {name: World Labs, token: worldlabs}
+    - {name: Physical Intelligence, token: physicalintelligence}
+    - {name: Liquid AI, token: liquid-ai}
+    - {name: SigNoz, token: signoz}
+    - {name: Human Archive, token: humanarchive}
+    - {name: AiPrise, token: aiprise}
+    - {name: Apollo, token: apollo}
+    - {name: Triomics, token: triomics}
+    - {name: Finni Health, token: finni-health}
+    - {name: Sieve, token: sieve}
+    - {name: Legion Health, token: legionhealth}
+    - {name: Fleek, token: fleek}
+    - {name: LiteLLM, token: litellm}
+    - {name: Encord, token: encord}
+    - {name: AIOS, token: aios}
+    - {name: Stepful, token: stepful}
+    - {name: Avoca, token: avoca}
+    - {name: PermitFlow, token: permitflow}
+    - {name: AtoB, token: atob}
+    - {name: Overview, token: overview}
+    - {name: Mem0, token: mem0}
+    - {name: Flai, token: flai}
+    - {name: Verse Medical, token: versemedical}
+    - {name: Legora, token: legora}
+    - {name: Clipboard, token: clipboard}
+    - {name: Rescale, token: rescale}
+    - {name: Cambly, token: cambly}
+    - {name: Tennr, token: tennr}
+    - {name: Fieldguide, token: fieldguide}
+    - {name: Vetcove, token: vetcove}
+    - {name: RevenueCat, token: revenuecat}
+    - {name: InfluxData, token: influxdata}
+    - {name: Roboflow, token: roboflow}
+    - {name: Taktile, token: taktile}
+    - {name: Middesk, token: middesk}
+    - {name: Latent, token: latent}
+    - {name: Benepass, token: benepass}
+    - {name: voize, token: voize}
+    - {name: Numeral, token: numeral}
+    - {name: Abacum, token: abacum}
+    - {name: Outset, token: outset}
+    - {name: Quicknode, token: quicknode}
+    - {name: Curri, token: curri}
+    - {name: Freshpaint, token: freshpaint}
+    - {name: Camber, token: camber}
+    - {name: ClassDojo, token: classdojo}
+    - {name: Belvo, token: belvo}
+    - {name: ARQ, token: arq}
+    - {name: Runa, token: runa}
+    - {name: Juicebox, token: juicebox}
+    - {name: Complif, token: complif}
+    - {name: Conveo, token: conveo}
+    - {name: Quindar, token: quindar}
+    - {name: Promise, token: promise}
+    - {name: Double, token: double}
+    - {name: OneChronos, token: onechronos}
+    - {name: Fours, token: fours}
+    - {name: Mintlify, token: mintlify}
+    - {name: Wonderly, token: wonderly}
+    - {name: Tavus, token: tavus}
+    - {name: Oneleet, token: oneleet}
+    - {name: Popl, token: popl}
+    - {name: CoinTracker, token: cointracker}
+    - {name: Infisical, token: infisical}
+    - {name: Enode, token: enode}
+    - {name: Phoenix, token: phoenix}
+    - {name: Confido, token: confido}
+    - {name: GoLinks, token: golinks}
+    - {name: Padlet, token: padlet}
+    - {name: Craniometrix, token: craniometrix}
+    - {name: Stable, token: stable}
+    - {name: Cambio, token: cambio}
+    - {name: Ziina, token: ziina}
+    - {name: CircuitHub, token: circuithub}
+    - {name: GovDash, token: govdash}
+    - {name: Duffel, token: duffel}
+    - {name: Shepherd, token: shepherd}
+    - {name: Arketa, token: arketa}
+    - {name: FlutterFlow, token: flutterflow}
+    - {name: Glimpse, token: glimpse}
+    - {name: LiveFlow, token: liveflow}
+    - {name: Novig, token: novig}
+    - {name: Luminai, token: luminai}
+    - {name: Flint, token: flint}
+    - {name: Agave, token: agave}
+    - {name: ClaimSorted, token: claimsorted}
+    - {name: Notabene, token: notabene}
+    - {name: Ello, token: ello}
+    - {name: Garage, token: garage}
+    - {name: telli, token: telli}
+    - {name: Aurelian, token: aurelian}
+    - {name: Prelim, token: prelim}
+    - {name: Artisan, token: artisan}
+    - {name: Speak, token: speak}
+    - {name: Pirros, token: pirros}
+    - {name: Humaans, token: humaans}
+    - {name: Salient, token: salient}
+    - {name: Vooma, token: vooma}
+    - {name: Casca, token: casca}
+    - {name: Tailor, token: tailor}
+    - {name: UpCodes, token: upcodes}
+    - {name: FurtherAI, token: furtherai}
+    - {name: PointOne, token: pointone}
+    - {name: Greenboard, token: greenboard}
+    - {name: Greptile, token: greptile}
+    - {name: Pocket, token: pocket}
+    - {name: Formance, token: formance}
+    - {name: HockeyStack, token: hockeystack}
+    - {name: authzed, token: authzed}
+    - {name: Spellbrush, token: spellbrush}
+    - {name: Datafold, token: datafold}
+    - {name: Cinder, token: cinder}
+    - {name: Spade, token: spade}
+    - {name: Kodex, token: kodex}
+    - {name: Hyperbound, token: hyperbound}
+    - {name: Reducto, token: reducto}
+    - {name: SalesPatriot, token: salespatriot}
+    - {name: Rollstack, token: rollstack}
+    - {name: Metriport, token: metriport}
+    - {name: Vori, token: vori}
+    - {name: AfterQuery, token: afterquery}
+    - {name: Vitalize, token: vitalize}
+    - {name: Escape, token: escape}
+    - {name: Uplane, token: uplane}
+    - {name: Assembly, token: assembly}
+    - {name: Atomic, token: atomic}
+    - {name: SpruceID, token: spruceid}
+    - {name: Jiga, token: jiga}
+    - {name: Invert, token: invert}
+    - {name: Mach9, token: mach9}
+    - {name: GovEagle, token: goveagle}
+    - {name: Adaptyv, token: adaptyv}
+    - {name: OffDeal, token: offdeal}
+    - {name: Mercura, token: mercura}
+    - {name: Chariot, token: chariot}
+    - {name: HUD, token: hud}
+    - {name: Lightdash, token: lightdash}
+    - {name: Auctor, token: auctor}
+    - {name: SnapMagic, token: snapmagic}
+    - {name: Blissway, token: blissway}
+    - {name: Shadeform, token: shadeform}
+    - {name: Kingdom, token: kingdom}
+    - {name: Castle, token: castle}
+    - {name: Accord, token: accord}
+    - {name: Mutiny, token: mutiny}
+    - {name: Anima, token: anima}
+    - {name: Replo, token: replo}
+    - {name: Homebase, token: homebase}
+    - {name: OneSchema, token: oneschema}
+    - {name: Artie, token: artie}
+    - {name: Vector, token: vector}
+    - {name: FleetWorks, token: fleetworks}
+    - {name: Junction, token: junction}
+    - {name: Eventual, token: eventual}
+    - {name: Inkeep, token: inkeep}
+    - {name: Arini, token: arini}
+    - {name: Terminal, token: terminal}
+    - {name: Kastle, token: kastle}
+    - {name: Lucis, token: lucis}
+    - {name: Slope, token: slope}
+    - {name: Clarion, token: clarion}
+    - {name: Meticulous, token: meticulous}
+    - {name: Stream, token: stream}
+    - {name: Blee, token: blee}
+    - {name: Thera, token: thera}
+    - {name: Conduit, token: conduit}
+    - {name: Concourse, token: concourse}
+    - {name: Anthrogen, token: anthrogen}
+    - {name: Usul, token: usul}
+    - {name: Brighterway, token: brighterway}
+    - {name: Lapel, token: lapel}
+    - {name: Parameter, token: parameter}
+    - {name: Reform, token: reform}
+    - {name: Complir, token: complir}
+    - {name: Svix, token: svix}
+    - {name: Variance, token: variance}
+    - {name: Zensors, token: zensors}
+    - {name: Nowadays, token: nowadays}
+    - {name: Cosine, token: cosine}
+    - {name: CrowdVolt, token: crowdvolt}
+    - {name: idler, token: idler}
+    - {name: Happl, token: happl}
+    - {name: Twenty, token: twenty}
+    - {name: Julius, token: julius}
+    - {name: Sweetspot, token: sweetspot}
+    - {name: Airgoods, token: airgoods}
+    - {name: SafetyKit, token: safetykit}
+    - {name: Phonely, token: phonely}
+    - {name: Dodo, token: dodo}
+    - {name: CTGT, token: ctgt}
+    - {name: Casco, token: casco}
+    - {name: Pharos, token: pharos}
+    - {name: AgentMail, token: agentmail}
+    - {name: Reacher, token: reacher}
+    - {name: Finto, token: finto}
+    - {name: Veritus, token: veritus}
+    - {name: Kalshi, token: kalshi}
+    - {name: TRM Labs, token: trm-labs}
+    - {name: Gecko Robotics, token: gecko-robotics}
+    - {name: Short Story, token: shortstory}
+    - {name: Candid Health, token: candidhealth}
+    - {name: Y Combinator, token: ycombinator}
+    - {name: Eight Sleep, token: eightsleep}
+    - {name: Solve Intelligence, token: solveintelligence}
+    - {name: Nox Metals, token: nox-metals}
+    - {name: Astro Mechanica, token: astro-mechanica}
+    - {name: Healthtech 1, token: healthtech-1}
+    - {name: Codes Health, token: codes-health}
+    - {name: Kivo Health, token: kivo-health}
+    - {name: Bretton AI, token: brettonai}
+    - {name: Bunkerhill Health, token: bunkerhillhealth}
+    - {name: Great Question, token: greatquestion}
+    - {name: Fortuna Health, token: fortuna-health}
+    - {name: Topline Pro, token: topline-pro}
+    - {name: Axle Health, token: axle-health}
+    - {name: 9 Mothers, token: 9-mothers}
+    - {name: Serif Health, token: serifhealth}
+    - {name: Charge Robotics, token: charge-robotics}
+    - {name: New Story, token: new-story}
+    - {name: Parallel Bio, token: parallel-bio}
+    - {name: Decoda Health, token: decodahealth}
+    - {name: Electric Air, token: electricair}
+    - {name: Probably Genetic, token: probablygenetic}
+    - {name: Zeit AI, token: zeit-ai}
+    - {name: Turion Space, token: turion-space}
+    - {name: Tamarind Bio, token: tamarindbio}
+    - {name: Beyond Reach Labs, token: beyondreachlabs}
+    - {name: Andromeda Surgical, token: andromedasurgical}
+    - {name: Simple AI, token: simple-ai}
+    - {name: Odys Aviation, token: odys-aviation}
+    - {name: Magic Patterns, token: magicpatterns}
+    - {name: Vera Health, token: verahealth}
+    - {name: Event Horizon Labs, token: event-horizon-labs}
+    - {name: Thunder Compute, token: thundercompute}
+    - {name: David AI, token: david-ai}
+  smartrecruiters:
+    - {name: ServiceNow, token: ServiceNow}
+    - {name: Bosch, token: BoschGroup}
+    - {name: Freshworks, token: Freshworks}
+    - {name: Ubisoft, token: Ubisoft2}
+    - {name: Experian, token: Experian}
+    - {name: LinkedIn, token: LinkedIn3}
+    - {name: NielsenIQ, token: NielsenIQ}
+    - {name: Swiggy, token: Swiggy}
+    - {name: Endava, token: Endava}
+    - {name: Wabtec, token: Wabtec}
+    - {name: Arista Networks, token: AristaNetworks}
+    - {name: Wise, token: Wise}
+    - {name: Lokal, token: Lokal}
+    - {name: ixigo, token: ixigo}
+    - {name: Grab, token: Grab}
+    - {name: BlueStone, token: BlueStone}
+    - {name: Springer Nature, token: SpringerNature}
+    - {name: Sutherland, token: Sutherland}
+    - {name: Western Digital, token: WesternDigital}
+    - {name: Beamery, token: Beamery}
+    - {name: Iris Software, token: IrisSoftware}
+    - {name: Unacademy, token: Unacademy}
+    - {name: Instahyre, token: Instahyre}
+    - {name: StoreHippo, token: StoreHippo}
+    - {name: Continental, token: Continental}
+    - {name: Quicko, token: Quicko}
+    - {name: Vernacular.ai, token: Vernacularai}
+    - {name: Whatfix, token: Whatfix}
+    - {name: Upstox, token: Upstox}
+    - {name: Turtlemint, token: Turtlemint}
+    - {name: Cars24, token: Cars24}
+    - {name: NoBroker, token: NoBroker}
+    - {name: InterviewBit, token: InterviewBit}
+    - {name: Lendingkart, token: Lendingkart}
+    - {name: ByteDance, token: ByteDance}
+    - {name: Valuelabs, token: Valuelabs}
+    - {name: Statiq, token: Statiq}
+    - {name: SpringRole, token: SpringRole}
+    - {name: Newton School, token: NewtonSchool}
+    - {name: Grip Invest, token: GripInvest}
+    - {name: Robert Bosch, token: RobertBosch}
+    - {name: Kore.ai, token: Koreai}
+    - {name: Loop Health, token: LoopHealth}
+    - {name: Glean, token: Glean}
+    - {name: Canva, token: Canva}
+    - {name: Innov8, token: Innov8}
+    - {name: Gong, token: Gong}
+    - {name: Optimizely, token: Optimizely}
+    - {name: SmartRecruiters, token: SmartRecruiters}
+    - {name: HiBob, token: HiBob}
+    - {name: Wayfair, token: Wayfair}
+    - {name: Xiaomi, token: Xiaomi}
+    - {name: Synechron, token: Synechron}
+    - {name: Navattic, token: Navattic}
+    - {name: Securiti, token: Securiti}
+    - {name: Thales, token: Thales}
+    - {name: Microchip, token: Microchip}
+    - {name: TTEC, token: TTEC}
+    - {name: Gramophone, token: Gramophone}
+    - {name: BetterCloud, token: BetterCloud}
+    - {name: Rebel Foods, token: RebelFoods}
+    - {name: Devoted Health, token: DevotedHealth}
+    - {name: Access Healthcare, token: AccessHealthcare}
+    - {name: Kodo, token: Kodo}
+    - {name: Yassir, token: Yassir}
+    - {name: Vouch, token: Vouch}
+    - {name: Kombo, token: Kombo}
+    - {name: AlemHealth, token: AlemHealth}
+  workday:
+    - {name: NVIDIA, host: nvidia.wd5.myworkdayjobs.com, site: NVIDIAExternalCareerSite}
+    - {name: Salesforce, host: salesforce.wd12.myworkdayjobs.com, site: External_Career_Site}
+    - {name: HPE, host: hpe.wd5.myworkdayjobs.com, site: Jobsathpe}
+    - {name: Thomson Reuters, host: thomsonreuters.wd5.myworkdayjobs.com, site: External_Career_Site}
+    - {name: Workday, host: workday.wd5.myworkdayjobs.com, site: Workday}
+    - {name: Target, host: target.wd5.myworkdayjobs.com, site: targetcareers}
+    - {name: Autodesk, host: autodesk.wd1.myworkdayjobs.com, site: Ext}
+    - {name: Warner Bros. Discovery, host: warnerbros.wd5.myworkdayjobs.com, site: global, enabled: false}
+    - {name: Adobe, host: adobe.wd5.myworkdayjobs.com, site: external_experienced, enabled: false}
+    - {name: Intel, host: intel.wd1.myworkdayjobs.com, site: External, enabled: false}
+    - {name: Walmart Global Tech, host: walmart.wd5.myworkdayjobs.com, site: WalmartExternal, enabled: false}
+    - {name: PayPal, host: paypal.wd1.myworkdayjobs.com, site: jobs}
+    - {name: Micron, host: micron.wd1.myworkdayjobs.com, site: External}
+    - {name: Boeing, host: boeing.wd1.myworkdayjobs.com, site: EXTERNAL_CAREERS}
+    - {name: KLA, host: kla.wd1.myworkdayjobs.com, site: Search}
+    - {name: Analog Devices, host: analogdevices.wd1.myworkdayjobs.com, site: External}
+    - {name: Broadcom, host: broadcom.wd1.myworkdayjobs.com, site: External_Career}
+    - {name: Marvell, host: marvell.wd1.myworkdayjobs.com, site: MarvellCareers}
+    - {name: Applied Materials, host: amat.wd1.myworkdayjobs.com, site: External}
+    - {name: Cadence, host: cadence.wd1.myworkdayjobs.com, site: External_Careers}
+    - {name: Pfizer, host: pfizer.wd1.myworkdayjobs.com, site: PfizerCareers}
+    - {name: HP, host: hp.wd5.myworkdayjobs.com, site: ExternalCareerSite}
+    - {name: Red Hat, host: redhat.wd5.myworkdayjobs.com, site: jobs}
+    - {name: CrowdStrike, host: crowdstrike.wd5.myworkdayjobs.com, site: crowdstrikecareers}
+    - {name: Zoom, host: zoom.wd5.myworkdayjobs.com, site: Zoom}
+    - {name: State Street, host: statestreet.wd1.myworkdayjobs.com, site: Global}
+    - {name: BlackRock, host: blackrock.wd1.myworkdayjobs.com, site: BlackRock_Professional}
+    - {name: Equinix, host: equinix.wd1.myworkdayjobs.com, site: External}
+    - {name: Kyndryl, host: kyndryl.wd5.myworkdayjobs.com, site: KyndrylProfessionalCareers}
+    - {name: AstraZeneca, host: astrazeneca.wd3.myworkdayjobs.com, site: Careers}
+    - {name: Wells Fargo, host: wf.wd1.myworkdayjobs.com, site: WellsFargoJobs}
+    - {name: Morgan Stanley, host: ms.wd5.myworkdayjobs.com, site: External}
+    - {name: Citi, host: citi.wd5.myworkdayjobs.com, site: '2'}
+    - {name: Caterpillar, host: cat.wd5.myworkdayjobs.com, site: CaterpillarCareers}
+    - {name: Johnson & Johnson, host: jj.wd5.myworkdayjobs.com, site: JJ}
+    - {name: Philips, host: philips.wd3.myworkdayjobs.com, site: jobs-and-careers}
+    - {name: Novartis, host: novartis.wd3.myworkdayjobs.com, site: Novartis_Careers}
+    - {name: Elevance Health, host: elevancehealth.wd1.myworkdayjobs.com, site: ANT}
+    - {name: Cigna, host: cigna.wd5.myworkdayjobs.com, site: cignacareers}
+    - {name: Yahoo, host: ouryahoo.wd5.myworkdayjobs.com, site: careers}
+    - {name: Sanofi, host: sanofi.wd3.myworkdayjobs.com, site: SanofiCareers}
+    - {name: Home Depot, host: homedepot.wd5.myworkdayjobs.com, site: CareerDepot}

@@ -1,0 +1,423 @@
+"""Phase 4: Gmail tracking (read-only) and notifications."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from email.message import EmailMessage
+
+import pytest
+from sqlalchemy import select
+
+from app import tracker
+from app.mail import sync
+from app.mail.classify import Candidate, classify, match
+from app.mail.imap import GmailReader, Mail, parse_message
+from app.models import AppStatus, ApplicationEvent, EmailRecord, Notification, utcnow
+from app.notify import notify
+
+
+def mail(subject, body="", sender="Acme Recruiting <jobs@acme.com>", mid=None, when=None):
+    domain = sender.split("@")[-1].rstrip(">")
+    return Mail(message_id=mid or f"<{abs(hash(subject + body))}@x>", received_at=when or utcnow(), sender=sender,
+                sender_domain=domain, subject=subject, body=body)
+
+
+# ----------------------------------------------------------------------------- classify
+
+@pytest.mark.parametrize(("subject", "body", "kind"), [
+    ("Thank you for applying to Acme", "We have received your application for AI Intern.", "received"),
+    ("Your application was sent to Acme", "", "received"),
+    ("Interview invitation – AI Intern", "Please share your availability for a 30 minute call.", "interview"),
+    ("Next steps with Acme", "Book a time here: calendly.com/acme/intro", "interview"),
+    ("Acme coding challenge", "Please complete the HackerRank assessment within 3 days.", "assessment"),
+    ("Your application to Acme", "Unfortunately, we have decided to move forward with other candidates.", "rejected"),
+    ("Update on your application", "We regret to inform you that the position has been filled.", "rejected"),
+    ("Offer letter – Acme", "We are delighted to extend an offer for the AI Intern role.", "offer"),
+    ("10 new jobs for you", "Apply to these jobs: interview-ready roles", "other"),
+    ("Job alert: AI Engineer", "Thank you for your interest in our job alerts", "other"),
+    ("Lunch on Friday?", "See you there.", "other"),
+    ("Interview Invite from Echotalk", "Complete the assessment before the interview.", "interview"),
+    ("Workday Inbox - Your Daily Digest", "Unfortunately, one application was not selected.", "other"),
+    ("You made the cut! Round 2 is next | HackCellence 2026", "Round 2 assessment", "other"),
+    ("Thanks for filling in this form: Round 2", "", "other"),
+])
+def test_classify(subject, body, kind):
+    assert classify(mail(subject, body)) == kind
+
+
+def test_marketing_senders_are_ignored():
+    assert classify(mail("Got a coding challenge for you", "HackerRank test",
+                         sender='"HackerEarth" <community_marketing@hackerearth.com>')) == "other"
+
+
+def test_rejection_beats_received_and_interview_wording():
+    m = mail("Your interview with Acme", "Thank you for your application. Unfortunately we will not be moving forward.")
+    assert classify(m) == "rejected"
+
+
+# ----------------------------------------------------------------------------- match
+
+CANDS = [Candidate(1, "Acme Technologies Pvt Ltd", "AI Intern"), Candidate(2, "Globex", "Data Science Intern"),
+         Candidate(3, "Initech", "Software Engineer")]
+
+
+def test_match_by_company_sender_domain():
+    app_id, note = match(mail("Thanks for applying", "Hi Alex", sender="Talent <talent@acme.com>"), CANDS)
+    assert app_id == 1 and "Acme" in note
+
+
+def test_match_ats_sender_needs_company_in_subject():
+    assert match(mail("Your application to Globex", "Data Science Intern", sender="no-reply@greenhouse.io"), CANDS)[0] == 2
+    assert match(mail("Thank you for applying", "Hello", sender="no-reply@greenhouse.io"), CANDS)[0] is None
+
+
+def test_match_unknown_company_and_ambiguity():
+    assert match(mail("Interview", "", sender="hr@umbrella.com"), CANDS)[0] is None
+    app_id, note = match(mail("Acme and Globex joint event", "", sender="events@example.org"), CANDS)
+    assert app_id is None and "more than one" in note
+
+
+def test_match_prefers_title_when_several_applications_at_one_company():
+    cands = [Candidate(1, "Acme", "Data Analyst Intern", datetime(2026, 1, 1)),
+             Candidate(2, "Acme", "Machine Learning Intern", datetime(2026, 1, 2))]
+    assert match(mail("Acme: Data Analyst Intern application", "", sender="jobs@acme.com"), cands)[0] == 1
+    assert match(mail("Thanks for applying to Acme", "", sender="jobs@acme.com"), cands)[0] == 2  # newest
+
+
+# ----------------------------------------------------------------------------- sync
+
+def _app(session, profile, company="Acme", n=1, status=None):
+    job, _ = tracker.upsert_job(session, source="greenhouse", external_id=f"m{n}", url=f"https://e.com/{n}",
+                                company=company, title="AI Intern", role_family="ai_ml_engineer")
+    app = tracker.create_application(session, job, profile)
+    app.created_at = utcnow() - timedelta(days=3)
+    if status:
+        tracker.set_status(session, app, status, force=True)
+    session.flush()
+    return app
+
+
+@pytest.fixture
+def sent(monkeypatch):
+    """Capture notifications instead of showing / emailing them."""
+    out = []
+
+    def fake(session, channels, key, title, body, *, email=False, later=None):
+        return notify(session, ["mac", "email"], key, title, body, email=email, later=later,
+                      mac=lambda t, b: out.append(("mac", t)), mailer=lambda t, b: out.append(("email", t)))
+
+    monkeypatch.setattr(sync, "notify", fake)
+    return out
+
+
+def test_process_moves_forward_and_notifies(session, profile, sent):
+    app = _app(session, profile, status=AppStatus.READY_TO_SUBMIT)
+    stats = sync.process(session, [mail("Thank you for applying to Acme", "We received your application.")], profile)
+    assert app.status == AppStatus.SUBMITTED and stats["updated"] == 1 and sent == []  # no ping for confirmations
+    sync.process(session, [mail("Interview with Acme", "Please share your availability.")], profile)
+    assert app.status == AppStatus.INTERVIEW
+    assert ("mac", "Interview invite from Acme") in sent and ("email", "Interview invite from Acme") in sent
+    rec = session.scalar(select(EmailRecord).where(EmailRecord.kind == "interview"))
+    assert rec.application_id == app.id and rec.applied
+
+
+def test_old_confirmation_never_undoes_interview(session, profile, sent):
+    app = _app(session, profile, status=AppStatus.INTERVIEW)
+    sync.process(session, [mail("Thank you for applying to Acme", "We received your application.")], profile)
+    assert app.status == AppStatus.INTERVIEW
+
+
+def test_offer_skips_ahead_and_records_submission(session, profile, sent):
+    app = _app(session, profile, status=AppStatus.READY_TO_SUBMIT)
+    sync.process(session, [mail("Offer letter from Acme", "We are pleased to extend an offer.")], profile)
+    assert app.status == AppStatus.OFFER and app.submitted_at is not None
+    assert ("email", "🎉 Offer from Acme") in sent
+
+
+def test_rejection_gets_mac_ping_but_no_email(session, profile, sent):
+    app = _app(session, profile, status=AppStatus.SUBMITTED)
+    sync.process(session, [mail("Your application to Acme", "Unfortunately we will not be moving forward.")], profile)
+    assert app.status == AppStatus.REJECTED
+    assert [c for c, _ in sent] == ["mac"]
+
+
+def test_email_older_than_application_is_about_an_earlier_one(session, profile, sent):
+    app = _app(session, profile, status=AppStatus.SUBMITTED)
+    old = mail("Interview with Acme", "Share your availability", when=utcnow() - timedelta(days=30))
+    sync.process(session, [old], profile)
+    assert app.status == AppStatus.SUBMITTED  # the newer application is left alone
+    rec = session.scalar(select(EmailRecord))
+    assert rec.application_id != app.id and rec.match_note == sync.ADDED_NOTE
+    assert rec.application.status == AppStatus.INTERVIEW and rec.application.job.source == "email"
+
+
+def test_same_email_processed_once(session, profile, sent):
+    _app(session, profile, status=AppStatus.SUBMITTED)
+    m = mail("Interview with Acme", "Share your availability", mid="<same@x>")
+    sync.process(session, [m], profile)
+    sync.process(session, [m], profile)
+    assert len(session.scalars(select(EmailRecord)).all()) == 1
+    assert len([s for s in sent if s[0] == "mac"]) == 1
+
+
+def test_old_emails_are_recorded_without_notifying(session, profile, sent):
+    app = _app(session, profile, status=AppStatus.SUBMITTED)
+    app.created_at = utcnow() - timedelta(days=40)
+    old = mail("Interview with Acme", "Share your availability", when=utcnow() - timedelta(days=10))
+    sync.process(session, [old], profile)
+    assert app.status == AppStatus.INTERVIEW and sent == []  # status still updated, but no ping for old news
+
+
+def test_check_inbox_notifies_after_saving(session, profile, sent):
+    _app(session, profile, status=AppStatus.SUBMITTED)
+    from email.utils import format_datetime
+    from datetime import UTC
+    now = format_datetime(datetime.now(UTC))
+    fake = FakeImap({b"1": _raw("Interview with Acme", "Share your availability", "<n@x>", date=now)})
+    sync.check_inbox(session, profile, reader=GmailReader("me", "pw", imap_factory=lambda: fake))
+    assert session.scalar(select(Notification)).key == "email:<n@x>"
+    assert ("mac", "Interview invite from Acme") in sent
+
+
+def test_email_from_unknown_company_adds_the_application(session, profile, sent):
+    stats = sync.process(session, [mail("Interview invitation", "Your availability please", sender="hr@umbrella.com")],
+                         profile)
+    assert stats["added"] == 1 and stats["unmatched"] == 0
+    app = session.scalar(select(EmailRecord)).application
+    assert app.job.company == "Umbrella" and app.status == AppStatus.INTERVIEW
+    # the next email from them goes to the same application instead of adding another
+    sync.process(session, [mail("Offer letter", "We are pleased to extend an offer.", sender="hr@umbrella.com")], profile)
+    assert app.status == AppStatus.OFFER
+    assert len({r.application_id for r in session.scalars(select(EmailRecord))}) == 1
+
+
+def test_email_that_doesnt_say_the_company_is_kept_for_you(session, profile, sent):
+    stats = sync.process(session, [mail("Interview invitation", "Your availability please",
+                                        sender="Jane <jane.recruits@gmail.com>")], profile)
+    assert stats["unmatched"] == 1
+    assert session.scalar(select(EmailRecord)).application_id is None
+
+
+def test_outside_applications_from_real_emails(session, profile, sent):
+    when = utcnow() - timedelta(days=40)
+    mails = [
+        mail("We have received your application", "Hi, Thanks for applying for the Agentic AI Engineer role at FlytBase.",
+             sender="FlytBase Careers <hello@flytbase.com>", when=when),
+        mail("Visa - Application Update", "Thank you for your application.", sender="Visa People Team <visa@myworkday.com>",
+             when=when + timedelta(days=1)),
+        mail("Application Update: Software Engineering INTERN, 200041085",
+             "Thank you for applying for the position of Software Engineering INTERN, 200041085. Unfortunately…",
+             sender="Microsoft Careers <DoNotReply@email.careers.microsoft.com>", when=when + timedelta(days=2)),
+    ]
+    sync.process(session, mails, profile)
+    got = {r.application.job.company: (r.application.job.title, r.application.status)
+           for r in session.scalars(select(EmailRecord))}
+    assert got == {"FlytBase": ("Agentic AI Engineer", AppStatus.SUBMITTED),
+                   "Visa": (sync_title(), AppStatus.SUBMITTED),
+                   "Microsoft": ("Software Engineering INTERN", AppStatus.REJECTED)}
+
+
+def sync_title():
+    from app.mail.classify import NO_TITLE
+    return NO_TITLE
+
+
+def test_same_email_twice_is_a_duplicate(session, profile, sent):
+    a = mail("Your internship application has been shortlisted", "Congratulations on progressing to the next stage",
+             sender="Sapphire IQ <admin@sapphireiq.in>", mid="<a@x>", when=utcnow() - timedelta(hours=9))
+    b = mail(a.subject, a.body, sender=a.sender, mid="<b@x>", when=utcnow())
+    sync.process(session, [a, b], profile)
+    first, second = session.scalars(select(EmailRecord).order_by(EmailRecord.received_at)).all()
+    assert first.application.job.company == "Sapphire IQ" and first.application.status == AppStatus.INTERVIEW
+    assert second.ignored and second.application_id == first.application_id
+    assert len([t for c, t in sent if c == "mac"]) == 1  # one ping, not two
+
+
+def test_waiting_emails_are_resolved_later(session, profile, sent):
+    session.add_all([
+        EmailRecord(message_id="<w1>", received_at=utcnow() - timedelta(days=50), sender="Visa People Team <visa@myworkday.com>",
+                    subject="Visa - Application Update", kind="received",
+                    snippet="#outlook a { padding:0; } body { margin:0;padding:0; } table, td { border-collapse:collapse; } @imp"),
+        EmailRecord(message_id="<w2>", received_at=utcnow() - timedelta(days=10), sender="Visa People Team <visa@myworkday.com>",
+                    subject="Visa - Application Update", kind="rejected", snippet=""),
+        EmailRecord(message_id="<w3>", received_at=utcnow(), sender="someone@gmail.com", subject="Interview", kind="interview",
+                    snippet=""),
+    ])
+    session.flush()
+    newer = _app(session, profile, status=AppStatus.QUEUED)
+    newer.job.company = "Visa Inc."  # queued today: not what the old emails are about
+    assert sync.resolve_waiting(session) == 2
+    w1, w2, w3 = session.scalars(select(EmailRecord).order_by(EmailRecord.received_at)).all()
+    assert w1.application_id == w2.application_id != newer.id
+    assert w2.application.status == AppStatus.REJECTED and newer.status == AppStatus.QUEUED
+    assert "{" not in w1.snippet and w3.application_id is None
+
+
+def test_html_emails_skip_stylesheets():
+    from app.sources import html_to_text, strip_css
+    html = "<html><head><style>#outlook a { padding:0; } p { margin:0; }</style></head><body><p>Hi Alex</p></body></html>"
+    assert html_to_text(html) == "Hi Alex"
+    assert strip_css("Thanks for applying {to} us") == "Thanks for applying {to} us"  # ordinary text is left alone
+
+
+def test_domains_match_on_dot_boundaries():
+    from app.mail.classify import on_domain
+    assert on_domain("visa.myworkday.com", ("myworkday.com",)) and not on_domain("acme.com", ("me.com",))
+
+
+def test_job_alerts_are_ignored(session, profile, sent):
+    _app(session, profile)
+    stats = sync.process(session, [mail("Jobs for you at Acme", "Recommended jobs", sender="jobs@linkedin.com")], profile)
+    assert stats["job_emails"] == 0 and sent == []
+
+
+# ----------------------------------------------------------------------------- notify
+
+def test_notify_sends_once_per_key_and_respects_channels(session):
+    calls = []
+    kw = dict(mac=lambda t, b: calls.append("mac"), mailer=lambda t, b: calls.append("email"))
+    assert notify(session, ["mac", "email"], "k1", "T", "B", email=True, **kw)
+    assert not notify(session, ["mac", "email"], "k1", "T", "B", email=True, **kw)
+    assert notify(session, ["mac", "email"], "k2", "T", "B", **kw)          # email=False: mac only
+    assert notify(session, ["email"], "k3", "T", "B", **kw) is False        # nothing to send on
+    assert calls == ["mac", "email", "mac"]
+
+
+def test_notify_records_errors_without_raising(session):
+    def boom(t, b):
+        raise OSError("smtp down")
+    assert notify(session, ["email"], "k", "T", "B", email=True, mailer=boom)
+    assert "smtp down" in session.scalar(select(Notification)).error
+
+
+# ----------------------------------------------------------------------------- IMAP (read-only)
+
+def _raw(subject, body, mid, date="Tue, 24 Nov 2026 10:00:00 +0530"):
+    m = EmailMessage()
+    m["From"] = "Acme Talent <talent@acme.com>"
+    m["Subject"] = subject
+    m["Message-ID"] = mid
+    m["Date"] = date
+    m.set_content(body)
+    return m.as_bytes()
+
+
+class FakeImap:
+    def __init__(self, messages):
+        self.messages = messages  # uid -> raw
+        self.calls = []
+        self.literal = None
+
+    def login(self, user, pw):
+        self.calls.append(("login", user))
+
+    def select(self, box, readonly=False):
+        self.calls.append(("select", box, readonly))
+        return "OK", [b"2"]
+
+    def uid(self, cmd, *args):
+        lit, self.literal = self.literal, None
+        self.calls.append(("uid", cmd, *args, *([lit.decode()] if lit else [])))
+        if cmd == "SEARCH":
+            return "OK", [b" ".join(self.messages)]
+        uid, what = args
+        raw = self.messages[uid]
+        if "HEADER.FIELDS" in what:
+            mid = parse_message(raw).message_id.encode()
+            return "OK", [(b"hdr", b"Message-ID: " + mid + b"\r\n")]
+        return "OK", [(b"body", raw)]
+
+    def store(self, *a):  # pragma: no cover - must never be called
+        raise AssertionError("the inbox must never be modified")
+
+    def logout(self):
+        self.calls.append(("logout",))
+
+
+def test_gmail_reader_is_read_only_and_skips_known():
+    fake = FakeImap({b"1": _raw("Thanks for applying", "Received", "<a@x>"), b"2": _raw("Interview", "Hi", "<b@x>")})
+    mails = GmailReader("me@gmail.com", "pw", imap_factory=lambda: fake).fetch(30, {"<a@x>"})
+    assert [m.message_id for m in mails] == ["<b@x>"]
+    m = mails[0]
+    assert m.sender_domain == "acme.com" and m.received_at == datetime(2026, 11, 24, 4, 30)
+    assert ("select", "INBOX", True) in fake.calls
+    fetches = [c[3] for c in fake.calls if c[:2] == ("uid", "FETCH")]
+    assert fetches and all("PEEK" in f for f in fetches)
+    search = next(c for c in fake.calls if c[:2] == ("uid", "SEARCH"))
+    assert search[2] == "X-GM-RAW" and "newer_than:30d" in search[3]
+    assert fake.calls[-1] == ("logout",)
+
+
+def test_check_inbox_end_to_end(session, profile, sent):
+    app = _app(session, profile, status=AppStatus.SUBMITTED)
+    fake = FakeImap({b"1": _raw("Acme coding challenge", "Please complete the HackerRank test.", "<c@x>")})
+    stats = sync.check_inbox(session, profile, reader=GmailReader("me", "pw", imap_factory=lambda: fake))
+    assert stats["updated"] == 1 and app.status == AppStatus.INTERVIEW
+    events = session.scalars(select(ApplicationEvent).where(ApplicationEvent.application_id == app.id)).all()
+    assert any("Assessment" in (e.message or "") for e in events)
+
+
+def test_mail_module_never_writes_to_the_inbox():
+    from pathlib import Path
+    src = (Path(sync.__file__).parent / "imap.py").read_text()
+    for forbidden in ("STORE", ".store(", "EXPUNGE", ".expunge(", ".append(\"", "COPY", "MOVE", "\\\\Seen"):
+        assert forbidden not in src
+    assert "readonly=True" in src
+
+
+# ----------------------------------------------------------------------------- API
+
+def test_mail_api_status_link_ignore(client, settings, monkeypatch):
+    monkeypatch.setenv("GMAIL_APP_PASSWORD", "")
+    st = client.get("/api/mail/status").json()
+    assert st["configured"] is False and st["unmatched"] == 0
+    assert client.post("/api/mail/check").status_code == 409
+
+    factory = client.app_state.session_factory
+    with factory() as s:
+        from app.profile import load_profile
+        prof = load_profile(settings.profile_path)
+        app = _app(s, prof, status=AppStatus.SUBMITTED)
+        s.add_all([EmailRecord(message_id="<u1>", received_at=utcnow(), sender="hr@x.com", subject="Interview",
+                               snippet="", kind="interview"),
+                   EmailRecord(message_id="<u2>", received_at=utcnow(), sender="hr@y.com", subject="Thanks",
+                               snippet="", kind="received")])
+        s.commit()
+        app_id = app.id
+    assert client.get("/api/mail/status").json()["unmatched"] == 2
+    emails = client.get("/api/mail/emails?unmatched=true").json()
+    by_subject = {e["subject"]: e for e in emails}
+    r = client.post(f"/api/mail/emails/{by_subject['Interview']['id']}/link", json={"application_id": app_id}).json()
+    assert r["applied"] and r["application"]["status"] == "interview"
+    client.post(f"/api/mail/emails/{by_subject['Thanks']['id']}/ignore")
+    assert client.get("/api/mail/status").json()["unmatched"] == 0
+    assert client.get(f"/api/applications/{app_id}").json()["status"] == "interview"
+
+
+def test_not_mine_removes_an_application_added_from_email(client, monkeypatch):
+    monkeypatch.setenv("GMAIL_APP_PASSWORD", "")
+    factory = client.app_state.session_factory
+    with factory() as s:
+        from app.profile import Profile  # noqa: F401
+        sync.process(s, [mail("Interview invitation", "Your availability please", sender="hr@umbrella.com",
+                              when=utcnow() - timedelta(days=5))], type("P", (), {"settings": type("S", (), {"notifications": []})()})())
+        s.commit()
+    [e] = client.get("/api/mail/emails").json()
+    assert e["application"]["added_from_email"] and e["application"]["company"] == "Umbrella"
+    assert client.get("/api/mail/status").json()["counts"] == {"interview": 1}
+    r = client.post(f"/api/mail/emails/{e['id']}/ignore").json()
+    assert r["ignored"] and r["application"] is None
+    assert client.get("/api/applications").json()["total"] == 0
+    assert client.get("/api/mail/status").json()["counts"] == {}
+
+
+def test_sender_you_dismissed_before_is_dismissed_again(session, profile, sent):
+    sender = "Sapphire IQ <admin@sapphireiq.in>"
+    session.add(EmailRecord(message_id="<old>", received_at=utcnow() - timedelta(days=60), sender=sender,
+                            subject="Orientation session", kind="interview", snippet="", ignored=True))
+    session.flush()
+    stats = sync.process(session, [mail("Your internship application has been shortlisted", "next stage", sender=sender)],
+                         profile)
+    rec = session.scalar(select(EmailRecord).where(EmailRecord.message_id != "<old>"))
+    assert rec.ignored and rec.match_note == sync.DISMISSED_NOTE and rec.application_id is None
+    assert stats["added"] == 0 and sent == []

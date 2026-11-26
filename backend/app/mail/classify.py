@@ -1,0 +1,211 @@
+"""Works out what a job email means and which application it's about. Rules only: no email content goes to an AI."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+from app.mail.imap import Mail
+
+
+def _rx(*parts: str) -> re.Pattern[str]:
+    return re.compile("|".join(parts), re.I)
+
+
+NOT_ABOUT_YOU = _rx(r"job alert", r"jobs? (you may be interested|for you|matching your|recommended)", r"recommended jobs",
+                    r"new jobs? (posted|in|near|for)", r"people you may know", r"newsletter", r"weekly digest",
+                    r"is hiring\b.{0,40}(see|view) jobs", r"\d+\+? new (jobs|opportunities)", r"apply to these jobs",
+                    r"profile (was )?viewed", r"who viewed your profile", r"webinar", r"course", r"% off",
+                    r"daily digest", r"hackathon", r"hackcellence", r"got something (fun|for you)", r"don['’]t miss",
+                    r"thanks for filling (in|out) this form", r"tech stack selection", r"campus ambassador")
+MARKETING_SENDER = re.compile(r"^(community_?marketing|marketing|newsletter|news|promo(tions)?|events?|offers?)@", re.I)
+OFFER = _rx(r"(pleased|happy|delighted|excited) to (extend|offer|make you)", r"offer letter", r"letter of (offer|intent)",
+            r"job offer", r"offer of (employment|internship)", r"we('d| would) like to offer", r"extend(ing)? (you )?an offer",
+            r"congratulations.{0,120}\b(selected|offer)\b")
+REJECTED = _rx(r"unfortunately", r"regret to inform", r"not (be )?moving forward", r"(decided|chosen) (not )?to (move|proceed) "
+               r"(forward )?with (other|another)", r"other candidates", r"not (been )?selected", r"will not be (moving|proceeding)",
+               r"position has (now )?been filled", r"decided to pursue other", r"not a (fit|match) (for|at)",
+               r"unable to (offer|proceed|move)", r"won't be (moving|proceeding)", r"no longer (under consideration|being considered)")
+ASSESSMENT = _rx(r"\bassessment\b", r"coding (challenge|test|round|assignment)", r"online test", r"take[- ]home",
+                 r"hackerrank", r"hackerearth", r"codility", r"codesignal", r"mettl", r"aptitude test",
+                 r"technical (test|assignment)")
+INTERVIEW = _rx(r"\binterview", r"schedule (a|your|the) (call|chat|conversation|time|meeting|round)", r"(phone|video|intro) (screen|call)",
+                r"calendly\.com", r"book a (time|slot)", r"shortlisted", r"next round", r"meet (with )?(our|the) (team|hiring)",
+                r"share your availability", r"your availability for")
+RECEIVED = _rx(r"thank(s| you) for (applying|your application|your interest in)", r"application (has been |was )?(received|submitted|sent)",
+               r"we('ve| have) received your application", r"received your application", r"your application (to|for) .{0,80} (has been|was) (received|sent|submitted)",
+               r"application was sent to", r"successfully applied", r"applied successfully")
+
+def classify(mail: Mail) -> str:
+    """offer | rejected | assessment | interview | received | other"""
+    head = f"{mail.subject}\n{mail.body[:6000]}"
+    sender_addr = mail.sender.split("<")[-1].strip(" >").lower()
+    if MARKETING_SENDER.search(sender_addr):
+        return "other"
+    if NOT_ABOUT_YOU.search(mail.subject) or (NOT_ABOUT_YOU.search(head) and not (REJECTED.search(head) or
+                                                                                  INTERVIEW.search(mail.subject))):
+        return "other"
+    if OFFER.search(head):
+        return "offer"
+    if REJECTED.search(head):
+        return "rejected"
+    # the subject says what the email is for ("Interview invite from X" that mentions a test in the body = interview)
+    if INTERVIEW.search(mail.subject):
+        return "interview"
+    if ASSESSMENT.search(mail.subject):
+        return "assessment"
+    if ASSESSMENT.search(head):
+        return "assessment"
+    if INTERVIEW.search(head):
+        return "interview"
+    if RECEIVED.search(head):
+        return "received"
+    return "other"
+
+
+# ----------------------------------------------------------------------------- matching to an application
+
+STOP = {"pvt", "ltd", "private", "limited", "inc", "llc", "llp", "corp", "corporation", "technologies", "technology",
+        "tech", "labs", "lab", "solutions", "software", "services", "systems", "global", "india", "the", "co", "company",
+        "group", "ai", "hq", "careers", "jobs", "team", "recruiting", "talent"}
+ATS_DOMAINS = ("greenhouse.io", "greenhouse-mail.io", "lever.co", "hire.lever.co", "ashbyhq.com", "myworkday.com",
+               "workday.com", "smartrecruiters.com", "linkedin.com", "internshala.com", "unstop.com", "wellfound.com",
+               "angel.co", "naukri.com", "naukri.net", "icims.com", "taleo.net", "successfactors.com", "jobvite.com")
+
+
+def on_domain(domain: str, domains: tuple[str, ...]) -> bool:
+    """domain is one of `domains` or a subdomain of one ("acme.com" is not "me.com")."""
+    domain = domain.lower()
+    return any(domain == d or domain.endswith("." + d) for d in domains)
+
+
+def company_tokens(name: str) -> list[str]:
+    words = [w for w in re.findall(r"[a-z0-9]+", name.lower()) if w not in STOP and len(w) > 1]
+    joined = "".join(words)
+    return [joined] if joined and len(joined) >= 3 else words
+
+
+@dataclass
+class Candidate:
+    application_id: int
+    company: str
+    title: str
+    created_at: object = None
+
+
+def match(mail: Mail, candidates: list[Candidate]) -> tuple[int | None, str]:
+    """Pick the application this email is about. Returns (application_id, note)."""
+    subject = re.sub(r"[^a-z0-9]+", "", mail.subject.lower())
+    body = re.sub(r"[^a-z0-9]+", "", mail.body[:8000].lower())
+    sender = re.sub(r"[^a-z0-9]+", "", (mail.sender.split("<")[0] + " " + mail.sender_domain).lower())
+    domain = mail.sender_domain.lower()
+    on_ats = on_domain(domain, ATS_DOMAINS)
+    scored = []
+    for c in candidates:
+        toks = company_tokens(c.company)
+        if not toks:
+            continue
+        score = 0
+        if any(t in subject for t in toks):
+            score += 3
+        if any(t in sender for t in toks) and not on_ats:
+            score += 4  # the company's own email domain / sender name
+        elif any(t in sender for t in toks):
+            score += 2
+        if any(t in body for t in toks):
+            score += 1
+        title_words = [w for w in re.findall(r"[a-z]+", c.title.lower()) if len(w) > 3 and w not in {"intern", "engineer"}]
+        if title_words and sum(w in body or w in subject for w in title_words) >= max(1, len(title_words) // 2):
+            score += 1
+        if score >= 3:
+            scored.append((score, c))
+    if not scored:
+        return None, "No application from that company in your tracker"
+    scored.sort(key=lambda x: x[0], reverse=True)
+    best = scored[0]
+    if len(scored) > 1 and scored[1][0] == best[0] and scored[1][1].company.lower() != best[1].company.lower():
+        return None, "Matches more than one company; link it yourself"
+    same_company = [c for s, c in scored if s == best[0]]
+    if len(same_company) > 1:  # several applications at one company: prefer the one whose title appears
+        for c in same_company:
+            words = [w for w in re.findall(r"[a-z]+", c.title.lower()) if len(w) > 3]
+            if words and all(w in subject or w in body for w in words[:3]):
+                return c.application_id, f"Matched {c.company} – {c.title}"
+        newest = max(same_company, key=lambda c: c.created_at or 0)
+        return newest.application_id, f"Matched {newest.company} (most recent of {len(same_company)} applications there)"
+    return best[1].application_id, f"Matched {best[1].company} – {best[1].title}"
+
+
+# ----------------------------------------------------------------------------- applications you made outside the app
+
+FREE_MAIL = ("gmail.com", "googlemail.com", "yahoo.com", "yahoo.co.in", "outlook.com", "hotmail.com", "live.com",
+             "icloud.com", "me.com", "proton.me", "protonmail.com", "rediffmail.com", "zoho.com")
+# job boards send on the company's behalf, so their sender name is the board's, not the company's
+JOB_BOARDS = ("linkedin.com", "internshala.com", "unstop.com", "wellfound.com", "angel.co", "naukri.com", "naukri.net",
+              "indeed.com", "glassdoor.com", "instahyre.com", "cutshort.io", "hirist.com", "foundit.in", "iimjobs.com")
+GENERIC_NAME = re.compile(r"\b(careers?|jobs?|recruit(ing|ment|ers?)?|talent( acquisition)?( team)?|people( team)?|hr|"
+                          r"human resources|hiring( team)?|team|no[- ]?reply|do ?not ?reply|notifications?|admin|"
+                          r"support|info|university|campus|via\b.*|at\b|from\b)\b", re.I)
+COMPANY_IN_TEXT = [
+    re.compile(r"^(?P<c>[A-Z][\w&.' ]{1,40}?)\s+[-–|:]\s+(your )?application", re.M),
+    re.compile(r"(?:applying|applied|application) (?:to|at|with) (?P<c>[A-Z][\w&.']*(?: [A-Z][\w&.']*){0,3})"),
+    re.compile(r"application was sent to (?P<c>[A-Z][\w&.']*(?: [A-Z][\w&.']*){0,3})"),
+    re.compile(r"\b(?:role|position|internship|career) (?:at|with) (?P<c>[A-Z][\w&.']*(?: [A-Z][\w&.']*){0,3})"),
+]
+TITLE_IN_TEXT = [
+    re.compile(r"application update:\s*(?P<t>[^,|\n]{3,80})", re.I),
+    re.compile(r"position of (?P<t>[^,.\n]{3,80})", re.I),
+    re.compile(r"(?:for|to) (?:the|our) (?P<t>[A-Z][\w/&+' -]{2,80}?) (?:role|position|opening)\b"),
+    re.compile(r"application (?:for|to) (?:the )?(?P<t>[A-Z][\w/&+' -]{2,80}?) (?:role|position|at|with|has|was|is)\b"),
+]
+NO_TITLE = "Role not named in the email"
+
+
+def _clean_name(name: str) -> str:
+    name = re.sub(r"[\"'<>]", " ", name)
+    name = GENERIC_NAME.sub(" ", name)
+    name = re.sub(r"\s+[-–|,:]\s*$|^\s*[-–|,:]\s+", " ", name)
+    return re.sub(r"\s+", " ", name).strip(" -–|,:.")
+
+
+def _domain_root(domain: str) -> str:
+    parts = domain.lower().split(".")
+    if len(parts) >= 3 and parts[-2] in ("co", "com", "org", "net", "ac"):
+        return parts[-3]
+    return parts[-2] if len(parts) >= 2 else ""
+
+
+def company_from_mail(mail: Mail) -> str | None:
+    """Best guess at which company a job email is from, or None if it can't tell."""
+    domain = mail.sender_domain.lower()
+    board = on_domain(domain, JOB_BOARDS)
+    platform = _domain_root(domain)
+    on_ats = on_domain(domain, ATS_DOMAINS)
+    free = on_domain(domain, FREE_MAIL)  # a recruiter's personal address: the name is theirs
+    display = _clean_name(mail.sender.split("<")[0]) if "<" in mail.sender else ""
+    compact = display.lower().replace(" ", "")
+    if on_ats and compact and (platform in compact or compact in platform):
+        display = ""  # "Workday" / "Greenhouse" itself, not the company
+    if display and not board and not free and len(display) <= 60:
+        return display
+    text = f"{mail.subject}\n{mail.body[:3000]}"
+    for rx in COMPANY_IN_TEXT:
+        m = rx.search(text)
+        if m:
+            name = _clean_name(m.group("c"))
+            if 2 <= len(name) <= 60 and name.lower() not in ("the", "our", "your", "a", "an", "us"):
+                return name
+    if domain and not board and not on_domain(domain, FREE_MAIL + ATS_DOMAINS) and len(platform) >= 3:
+        return platform.capitalize()
+    return None
+
+
+def title_from_mail(mail: Mail) -> str:
+    text = f"{mail.subject}\n{mail.body[:3000]}"
+    for rx in TITLE_IN_TEXT:
+        m = rx.search(text)
+        if m:
+            t = re.sub(r"\s+", " ", m.group("t")).strip(" -–,.")
+            if 3 <= len(t) <= 80:
+                return t
+    return "Internship" if re.search(r"\binternship\b", text, re.I) else NO_TITLE

@@ -1,0 +1,41 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <div class="logo">✓</div>
+    <div>
+      <p class="title">Job Applications</p>
+      <p class="sub" id="conn">Connecting to the app…</p>
+    </div>
+  </header>
+
+  <section id="page" class="card">
+    <p class="label">This page</p>
+    <p id="match" class="muted">Checking…</p>
+  </section>
+
+  <section class="actions">
+    <button id="fill" class="primary" disabled>Fill this page</button>
+    <p id="result" class="muted small"></p>
+    <button id="submitted" disabled>I submitted it</button>
+    <p class="muted small">You review and press Submit on the site yourself. Multi-step forms (like LinkedIn Easy
+      Apply): press Next on the site, then Fill again.</p>
+  </section>
+
+  <section class="card">
+    <p class="label">Next job</p>
+    <p id="next" class="muted">…</p>
+    <button id="open-next" disabled>Open next job</button>
+  </section>
+
+  <footer>
+    <a href="#" id="dash">Open dashboard</a>
+    <span class="muted small" id="today"></span>
+  </footer>
+  <script src="popup.js"></script>
+</body>
+</html>

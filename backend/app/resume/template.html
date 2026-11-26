@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{{TITLE}}</title>
+<style>
+  /* ATS-safe layout: one column, real text, standard font, no tables/icons/images/text boxes.
+     Ligatures are switched off so "fi"/"fl" stay as normal letters when an ATS extracts the text. */
+  @page { size: {{PAPER}}; margin: 0.42in 0.5in; }
+  :root { --fs: {{SIZE}}pt; --gap: 1; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: {{FONT}}, Arial, Helvetica, sans-serif;
+    font-size: var(--fs);
+    line-height: 1.22;
+    color: #111;
+    font-variant-ligatures: none;
+    font-feature-settings: "liga" 0, "clig" 0, "dlig" 0;
+    -webkit-print-color-adjust: exact;
+  }
+  a { color: #1F4E8C; text-decoration: none; }  /* muted navy: clearly clickable on screen, near-black in print */
+  header { text-align: center; margin-bottom: calc(0.35em * var(--gap)); }
+  h1 { font-size: 1.95em; margin: 0; font-weight: 700; }
+  .headline { font-size: 1.05em; margin-top: 0.15em; font-weight: 700; color: #222; }
+  .contact { margin-top: 0.2em; }
+  .contact span { white-space: nowrap; }  /* wrap between items, never inside a link */
+  h2 {
+    font-size: 1.08em; font-weight: 700; text-transform: uppercase;
+    margin: calc(0.6em * var(--gap)) 0 calc(0.25em * var(--gap));
+    padding-bottom: 0.1em; border-bottom: 1px solid #333;
+  }
+  p { margin: 0; }
+  .item { margin-bottom: calc(0.45em * var(--gap)); break-inside: avoid; }
+  .item:last-child { margin-bottom: 0; }
+  .row { display: flex; justify-content: space-between; gap: 1em; }
+  .row .when { white-space: nowrap; }
+  .title { font-weight: 700; }
+  .sub { font-style: normal; }
+  .tech { color: #222; }
+  .tech b { font-weight: 700; }
+  ul { margin: calc(0.15em * var(--gap)) 0 0; padding-left: 1.15em; }
+  li { margin: 0 0 calc(0.1em * var(--gap)); padding-left: 0.1em; }
+  .skills p { margin-bottom: calc(0.12em * var(--gap)); }
+  .nw { white-space: nowrap; }  /* keep hyphenated words on one line */
+</style>
+</head>
+<body>
+{{BODY}}
+</body>
+</html>

@@ -1,0 +1,29 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<!-- Gmail filters for job emails. Import: Gmail → Settings (gear) → See all settings → Filters and Blocked
+     Addresses → Import filters → choose this file → Open file → tick "Apply new filters to existing email" → Create filters.
+     Emails stay in your inbox (the Job Applications app reads the inbox); they also get the "Job Applications" label. -->
+<feed xmlns='http://www.w3.org/2005/Atom' xmlns:apps='http://schemas.google.com/apps/2006'>
+  <title>Mail Filters</title>
+  <entry>
+    <category term='filter'></category>
+    <title>Job emails → Job Applications label</title>
+    <content></content>
+    <apps:property name='hasTheWord' value='from:(greenhouse.io OR greenhouse-mail.io OR lever.co OR ashbyhq.com OR myworkday.com OR smartrecruiters.com OR icims.com OR workablemail.com OR jobs-noreply@linkedin.com OR internshala.com OR unstop.com OR wellfound.com OR naukri.com OR careers) OR subject:(&quot;your application&quot; OR &quot;application received&quot; OR &quot;application update&quot; OR &quot;thank you for applying&quot; OR &quot;thanks for applying&quot; OR &quot;received your application&quot; OR interview OR assessment OR shortlisted OR &quot;offer letter&quot; OR &quot;coding challenge&quot;)'/>
+    <apps:property name='label' value='Job Applications'/>
+    <apps:property name='shouldNeverSpam' value='true'/>
+    <apps:property name='sizeOperator' value='s_sl'/>
+    <apps:property name='sizeUnit' value='s_smb'/>
+  </entry>
+  <entry>
+    <category term='filter'></category>
+    <title>Interviews, tests and offers → star + important</title>
+    <content></content>
+    <apps:property name='hasTheWord' value='subject:(interview OR assessment OR &quot;offer letter&quot; OR &quot;coding challenge&quot; OR &quot;online test&quot; OR shortlisted OR &quot;next round&quot;) -from:(sapphireiq.in OR labmentix.in OR jobalerts-noreply@linkedin.com)'/>
+    <apps:property name='label' value='Job Applications'/>
+    <apps:property name='shouldStar' value='true'/>
+    <apps:property name='shouldAlwaysMarkAsImportant' value='true'/>
+    <apps:property name='shouldNeverSpam' value='true'/>
+    <apps:property name='sizeOperator' value='s_sl'/>
+    <apps:property name='sizeUnit' value='s_smb'/>
+  </entry>
+</feed>

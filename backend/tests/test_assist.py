@@ -1,0 +1,227 @@
+"""The Chrome extension's API, plus the extension's page script run in a real (headless) Chrome."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from app import tracker
+from app.assist import page_ids
+from app.models import AppStatus, Application, JobStatus, Question, QuestionStatus
+from app.profile import load_profile
+from tests.conftest import FIXTURE_PROFILE
+
+EXT = Path(__file__).resolve().parents[2] / "extension"
+FORM = Path(__file__).parent / "fixtures" / "form.html"
+
+
+@pytest.mark.parametrize(("url", "ids"), [
+    ("https://in.linkedin.com/jobs/view/ml-intern-at-acme-4011223344?position=1", {"linkedin": "4011223344"}),
+    ("https://www.linkedin.com/jobs/collections/recommended/?currentJobId=4011223344", {"linkedin": "4011223344"}),
+    ("https://internshala.com/internship/detail/ml-internship-at-emoolar1794204145", {"internshala_tail": "1794204145"}),
+    ("https://wellfound.com/jobs/3650842-machine-learning-engineer", {"wellfound": "3650842"}),
+    ("https://unstop.com/internships/machine-learning-engineer-vortizo-ai-1791403", {"unstop": "1791403"}),
+    ("https://job-boards.greenhouse.io/embed/job_app?for=stripe&token=8031833", {"greenhouse": "stripe:8031833"}),
+    ("https://jobs.lever.co/zeta/d7608271-a46f-4783-b5a9-05737398d320/apply",
+     {"lever": "zeta:d7608271-a46f-4783-b5a9-05737398d320"}),
+    ("https://jobs.smartrecruiters.com/BoschGroup/744000163675569-generative-ai-agent-systems-engineer",
+     {"smartrecruiters": "BoschGroup:744000163675569"}),
+    ("https://example.com/careers/123", {}),
+])
+def test_page_ids(url, ids):
+    assert page_ids(url) == ids
+
+
+def _seed(client, source="linkedin", ext_id="4011223344", url="https://in.linkedin.com/jobs/view/ml-intern-4011223344",
+          company="Acme"):
+    profile = load_profile(FIXTURE_PROFILE)
+    s = client.app_state.session_factory()
+    job, _ = tracker.upsert_job(s, source=source, external_id=ext_id, url=url, company=company, title="ML Intern",
+                                location="Hyderabad, India", role_family="ai_ml_engineer", status=JobStatus.MATCHED,
+                                priority=0.9)
+    app = tracker.create_application(s, job, profile)
+    s.commit()
+    ids = (job.id, app.id)
+    s.close()
+    return ids
+
+
+FIELDS = [
+    {"key": "0|a", "label": "First Name*", "kind": "text", "required": True},
+    {"key": "0|b", "label": "Email", "kind": "email", "required": True},
+    {"key": "0|c", "label": "Are you legally authorized to work in India?", "kind": "radio", "required": True,
+     "options": ["Yes", "No"]},
+    {"key": "0|d", "label": "Resume", "kind": "file", "required": True},
+    {"key": "0|e", "label": "Codeforces rating", "kind": "text", "required": True},
+    {"key": "0|f", "label": "How did you hear about us?", "kind": "select", "required": False,
+     "options": ["LinkedIn", "Company Website", "Other"]},
+]
+
+
+def test_answers_for_a_known_job(client):
+    job_id, app_id = _seed(client)
+    r = client.post("/api/assist/answers", json={"url": "https://www.linkedin.com/jobs/view/4011223344/",
+                                                 "page_title": "ML Intern | Acme | LinkedIn", "fields": FIELDS}).json()
+    assert r["application_id"] == app_id and r["job"]["company"] == "Acme"
+    got = {a["key"]: a for a in r["answers"]}
+    assert got["0|a"]["value"] == "Test" and got["0|b"]["value"] == "test@example.com"
+    assert got["0|c"]["value"] == "Yes" and got["0|f"]["value"] == "Company Website"
+    assert got["0|d"] == {"key": "0|d", "kind": "file", "resume": "ai-ml-engineer.pdf", "source": "resume"}
+    assert [u["label"] for u in r["unresolved"]] == ["Codeforces rating"]
+    with client.app_state.session_factory() as s:  # recorded so you can answer it once on the Questions page
+        q = s.query(Question).filter_by(text="Codeforces rating").one()
+        assert [a.id for a in q.applications] == [app_id]
+        assert s.get(Application, app_id).status == AppStatus.QUEUED  # you're on the page: nothing is paused
+
+
+def test_answers_on_an_unknown_page_still_work(client):
+    r = client.post("/api/assist/answers", json={"url": "https://careers.example.com/apply/1",
+                                                 "page_title": "Data Analyst Intern - Example", "fields": FIELDS[:2]}).json()
+    assert r["application_id"] is None and len(r["answers"]) == 2
+
+
+def test_resume_download_only_serves_your_resumes(client):
+    assert client.get("/api/assist/resume/ai-ml-engineer.pdf").content.startswith(b"%PDF")
+    assert client.get("/api/assist/resume/..%2F..%2Fprofile.yaml").status_code == 404
+    assert client.get("/api/assist/resume/software-engineer.pdf").status_code == 404  # listed but file missing
+
+
+def test_learn_and_submitted(client):
+    job_id, app_id = _seed(client)
+    r = client.post("/api/assist/learn", json={"application_id": app_id,
+                                               "answers": [{"label": "Codeforces rating", "value": "Not rated yet"}]})
+    assert r.json() == {"saved": 1}
+    with client.app_state.session_factory() as s:
+        q = s.query(Question).filter_by(text="Codeforces rating").one()
+        assert q.status == QuestionStatus.ANSWERED and q.answer == "Not rated yet"
+    r = client.post("/api/assist/submitted", json={"url": "https://in.linkedin.com/jobs/view/x-4011223344"}).json()
+    assert r == {"application_id": app_id, "status": "submitted"}
+    # a page the app didn't know about becomes a tracker entry
+    r = client.post("/api/assist/submitted", json={"url": "https://careers.example.com/apply/9",
+                                                   "page_title": "Designer at Example"}).json()
+    with client.app_state.session_factory() as s:
+        app = s.get(Application, r["application_id"])
+        assert app.status == AppStatus.SUBMITTED and app.job.company == "careers.example.com"
+
+
+def test_next_job_respects_daily_limits(client):
+    _, li_app = _seed(client)
+    _, is_app = _seed(client, source="internshala", ext_id="5552", url="https://internshala.com/internship/detail/x5552")
+    _seed(client, source="greenhouse", ext_id="acme:1", url="https://job-boards.greenhouse.io/acme/jobs/1")
+    first = client.get("/api/assist/next").json()
+    assert first["application_id"] in (li_app, is_app) and first["remaining"] == 2  # greenhouse is the app's job
+    client.post("/api/assist/submitted", json={"application_id": li_app})
+    nxt = client.get("/api/assist/next").json()
+    assert nxt["application_id"] == is_app and nxt["today"] == {"linkedin": 1}
+    _, li2 = _seed(client, ext_id="4099", url="https://in.linkedin.com/jobs/view/y-4099")
+    client.post("/api/assist/submitted", json={"application_id": is_app})
+    done = client.get("/api/assist/next").json()
+    assert done["application_id"] is None and "limits reached" in done["reason"]  # LinkedIn limit (1) used up
+    st = client.get("/api/assist/status").json()
+    assert st["waiting"] == {"linkedin": 1} and st["limits"]["linkedin"] == 1
+
+
+def test_the_app_filler_ignores_job_board_jobs(client, settings):
+    _seed(client)
+    from app.apply.runner import run_apply
+
+    run_apply(client.app_state.session_factory, settings, browser=object(), watch=False)  # no browser needed
+    with client.app_state.session_factory() as s:
+        assert s.query(Application).one().status == AppStatus.QUEUED  # left for the extension
+
+
+# ----------------------------------------------------------------------------- the extension's page script
+
+@pytest.fixture(scope="module")
+def browser():
+    pw_api = pytest.importorskip("playwright.sync_api")
+    with pw_api.sync_playwright() as pw:
+        try:
+            b = pw.chromium.launch(channel="chrome", headless=True)
+        except Exception:  # noqa: BLE001
+            pytest.skip("no Chrome available")
+        yield b
+        b.close()
+
+
+def test_page_script_never_submits():
+    import re
+
+    src = (EXT / "page.js").read_text()
+    code = re.sub(r"//.*", "", src)  # ignore comments
+    assert ".submit(" not in code and "requestSubmit" not in code and "Enter" not in code and "keydown" not in code
+    # the only things it ever clicks: the field itself (checkbox/combobox), a radio/checkbox option, a dropdown option
+    assert set(re.findall(r"(\w+)\.click\(\)", code)) <= {"el", "opt", "pick"}
+    assert "pick = opts" in code and 'deepAll(document, \'[role="option"]\')' in code
+
+
+def test_extension_fills_a_form_end_to_end(client, browser):
+    page = browser.new_page()
+    page.goto(FORM.as_uri())
+    page.add_script_tag(content=(EXT / "page.js").read_text())
+    fields = page.evaluate("window.__jobAppFill.scan()")
+    labels = {f["label"].rstrip("*✱ ").strip(): f for f in fields}
+    assert "Are you legally authorized to work in India?" in labels
+    page.fill("#email", "already@site.com")  # the site pre-filled this from your account
+    fields = page.evaluate("window.__jobAppFill.scan()")
+    payload = [{k: f.get(k) for k in ("key", "label", "kind", "required", "id", "name", "options", "maxlength")}
+               | {"options": f.get("options") or []} for f in fields]
+    res = client.post("/api/assist/answers", json={"url": FORM.as_uri(), "page_title": "ML Intern - Acme",
+                                                   "fields": payload}).json()
+    resume = {"name": "ai-ml-engineer.pdf", "b64": "JVBERi0xLjQgdGVzdA=="}
+    out = page.evaluate("(p) => window.__jobAppFill.fill(p)", {"answers": res["answers"], "unresolved": res["unresolved"],
+                                                                "fields": fields, "resume": resume})
+    assert out["filled"] >= 6
+    assert page.input_value("#first_name") == "Test" and page.input_value("#last_name") == "Person"
+    assert page.input_value("#email") == "already@site.com"            # kept what the site pre-filled
+    assert page.is_checked("input[name=auth][value=y]") and page.is_checked("input[name=visa][value=n]")
+    assert page.evaluate("document.getElementById('hear').selectedOptions[0].text") == "Company Website"
+    assert page.evaluate("document.getElementById('resume').files[0].name") == "ai-ml-engineer.pdf"
+    assert page.is_checked("#privacy") and not page.is_checked("#news")
+    assert "Thank you" not in page.inner_text("body")                  # never submitted
+    assert "rgb(245, 158, 11)" in page.get_attribute("#cf", "style")    # Codeforces rating highlighted: needs you
+    page.fill("#cf", "1450")
+    learned = page.evaluate("(k) => window.__jobAppFill.readValues(k)",
+                            [{"key": u["key"], "label": u["label"]} for u in res["unresolved"] if u["label"].startswith("Codeforces")])
+    assert learned == [{"label": "Codeforces Rating", "value": "1450"}]
+    page.close()
+
+
+def test_application_form_at_another_address_matches_by_title(client):
+    _, app_id = _seed(client, source="smartrecruiters", ext_id="BoschGroup:744000163675569",
+                      url="https://jobs.smartrecruiters.com/BoschGroup/744000163675569-ml-intern", company="Bosch")
+    form = "https://jobs.smartrecruiters.com/oneclick-ui/company/BoschGroup/publication/ea685b10-c951-4dea-afb1-bb5342d78f4a"
+    m = client.post("/api/assist/match", json={"url": form, "page_title": "Easy apply - ML Intern - Bosch Group"}).json()
+    assert m["matched"] and m["application_id"] == app_id
+    other = client.post("/api/assist/match", json={"url": form, "page_title": "Easy apply - Data Analyst - Bosch"}).json()
+    assert not other["matched"]
+
+
+SHADOW_FORM = """<!doctype html><html><body><form id="f">
+<x-input id="fn" label="First name" required></x-input><x-input id="ln" label="Last name" required></x-input>
+<x-input id="site" label="Website"></x-input></form>
+<script>
+customElements.define("x-input", class extends HTMLElement {
+  connectedCallback() {
+    const r = this.attachShadow({mode: "open"});
+    r.innerHTML = `<label for="i">${this.getAttribute("label")}${this.hasAttribute("required") ? "*" : ""}</label><input id="i">`;
+    r.querySelector("input").addEventListener("input", (e) => { this.value = e.target.value; });
+  }
+});
+</script></body></html>"""
+
+
+def test_extension_reads_and_fills_shadow_dom_forms(client, browser):
+    page = browser.new_page()
+    page.set_content(SHADOW_FORM)
+    page.add_script_tag(content=(EXT / "page.js").read_text())
+    fields = page.evaluate("window.__jobAppFill.scan()")
+    assert [(f["label"], f["required"]) for f in fields] == [("First name*", True), ("Last name*", True),
+                                                             ("Website", False)]
+    answers = [{"key": fields[0]["key"], "kind": "text", "value": "Test", "source": "profile"}]
+    out = page.evaluate("(p) => window.__jobAppFill.fill(p)", {"answers": answers, "unresolved": [], "fields": fields,
+                                                                "resume": None})
+    assert out["filled"] == 1
+    assert page.evaluate("document.getElementById('fn').value") == "Test"  # the component saw the typing
+    page.close()

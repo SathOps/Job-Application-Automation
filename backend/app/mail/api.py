@@ -1,0 +1,141 @@
+"""Dashboard API for the inbox: status, check now, detected emails, link / ignore, test notification."""
+
+from __future__ import annotations
+
+import json
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, selectinload
+
+from app.api import get_session, get_settings
+from app.config import Settings
+from app.mail.imap import gmail_settings
+from app.mail.sync import EMAIL_SOURCE, LABEL, apply_email
+from app.models import AppSetting, Application, EmailRecord, Notification
+from app.sources import strip_css
+from app.notify import notify
+from app.profile import load_profile_with_raw
+
+router = APIRouter(prefix="/api/mail")
+
+
+def _watcher(request: Request):
+    return request.app.state.mail_watcher
+
+
+def _setting(session: Session, key: str):
+    row = session.get(AppSetting, key)
+    if not row or not row.value:
+        return None
+    try:
+        return json.loads(row.value)
+    except json.JSONDecodeError:
+        return None
+
+
+def _email_out(r: EmailRecord) -> dict:
+    app = r.application
+    return {"id": r.id, "received_at": r.received_at, "sender": r.sender, "subject": r.subject,
+            "snippet": strip_css(r.snippet),
+            "kind": r.kind, "label": LABEL.get(r.kind, r.kind), "applied": r.applied, "ignored": r.ignored,
+            "match_note": r.match_note, "application_id": r.application_id,
+            "application": {"company": app.job.company, "title": app.job.title, "status": app.status.value,
+                            "added_from_email": app.job.source == EMAIL_SOURCE} if app else None}
+
+
+@router.get("/status")
+def status(request: Request, session: Session = Depends(get_session), settings: Settings = Depends(get_settings)) -> dict:
+    cfg = gmail_settings()
+    profile = load_profile_with_raw(settings.profile_path)[0]
+    counts = dict(session.execute(select(EmailRecord.kind, func.count())  # dismissed and duplicate emails don't count
+                                  .where(EmailRecord.kind != "other", EmailRecord.ignored.is_(False))
+                                  .group_by(EmailRecord.kind)).all())
+    unmatched = session.scalar(select(func.count()).select_from(EmailRecord).where(
+        EmailRecord.kind != "other", EmailRecord.application_id.is_(None), EmailRecord.ignored.is_(False))) or 0
+    return {
+        "configured": bool(cfg["address"] and cfg["password"]),
+        "address": cfg["address"] or None,
+        "enabled": bool(profile.settings.gmail_status_tracking),
+        "channels": list(profile.settings.notifications or []),
+        "checking": _watcher(request).running,
+        "last_result": _setting(session, "mail_last_result"),
+        "last_error": _setting(session, "mail_last_error"),
+        "counts": counts,
+        "unmatched": unmatched,
+    }
+
+
+@router.post("/check", status_code=202)
+def check_now(request: Request, days: int = Query(30, ge=1, le=365)) -> dict:
+    w = _watcher(request)
+    if not w.configured:
+        raise HTTPException(409, "Gmail isn't set up yet: add GMAIL_APP_PASSWORD to .env and restart the app")
+    if not w.check_in_background(days):
+        raise HTTPException(409, "Already checking your inbox")
+    return {"started": True}
+
+
+@router.get("/emails")
+def emails(kind: str | None = None, unmatched: bool = False, limit: int = Query(100, ge=1, le=500),
+           session: Session = Depends(get_session)) -> list[dict]:
+    stmt = (select(EmailRecord).options(selectinload(EmailRecord.application).selectinload(Application.job))
+            .where(EmailRecord.kind != "other"))
+    if kind:
+        stmt = stmt.where(EmailRecord.kind == kind)
+    if unmatched:
+        stmt = stmt.where(EmailRecord.application_id.is_(None), EmailRecord.ignored.is_(False))
+    rows = session.scalars(stmt.order_by(EmailRecord.received_at.desc().nulls_last()).limit(limit)).all()
+    return [_email_out(r) for r in rows]
+
+
+class LinkIn(BaseModel):
+    application_id: int
+
+
+@router.post("/emails/{email_id}/link")
+def link(email_id: int, body: LinkIn, session: Session = Depends(get_session)) -> dict:
+    rec = session.get(EmailRecord, email_id)
+    app = session.get(Application, body.application_id)
+    if rec is None or app is None:
+        raise HTTPException(404, "Email or application not found")
+    rec.application_id = app.id
+    rec.ignored = False
+    rec.match_note = "Linked by you"
+    rec.applied = apply_email(session, rec, app) or rec.applied
+    session.flush()
+    session.refresh(rec)
+    return _email_out(rec)
+
+
+@router.post("/emails/{email_id}/ignore")
+def ignore(email_id: int, session: Session = Depends(get_session)) -> dict:
+    """Not about your applications. If the app added an application to your tracker from this email, that
+    application (and its link to every email) goes too."""
+    rec = session.get(EmailRecord, email_id)
+    if rec is None:
+        raise HTTPException(404, "Email not found")
+    app = rec.application
+    if app is not None and app.job.source == EMAIL_SOURCE:
+        for other in session.scalars(select(EmailRecord).where(EmailRecord.application_id == app.id)):
+            other.application_id, other.applied, other.ignored = None, False, True
+            other.match_note = "You said this isn't one of your applications"
+        job = app.job
+        session.delete(app)
+        session.delete(job)
+    rec.ignored = True
+    session.flush()
+    session.refresh(rec)
+    return _email_out(rec)
+
+
+@router.post("/test-notification")
+def test_notification(session: Session = Depends(get_session), settings: Settings = Depends(get_settings)) -> dict:
+    profile = load_profile_with_raw(settings.profile_path)[0]
+    channels = list(profile.settings.notifications or [])
+    n = session.scalar(select(func.count()).select_from(Notification)) or 0
+    sent = notify(session, channels, f"test:{n + 1}", "Test notification",
+                  "Notifications from your Job Applications app are working.", email=True)
+    row = session.scalar(select(Notification).order_by(Notification.id.desc()).limit(1))
+    return {"sent": sent, "channels": row.channels if row else "", "error": row.error if row else None}
