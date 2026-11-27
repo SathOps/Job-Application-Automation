@@ -18,11 +18,12 @@ NOT_ABOUT_YOU = _rx(r"job alert", r"jobs? (you may be interested|for you|matchin
                     r"profile (was )?viewed", r"who viewed your profile", r"webinar", r"\b(free|online|new|our|this|paid) courses?\b",
                     r"\bcourses? (on|in|for|starts?)\b", r"% off", r"your (cv|resume) (was|has been) (downloaded|viewed)",
                     r"recruiters? (have |has )?(viewed|downloaded) your",
+                    r"limited[- ]time offer", r"[$₹€£]\s?\d+ off\b", r"(annual|monthly|yearly) (subscription|plan)",
                     r"daily digest", r"hackathon", r"hackcellence", r"got something (fun|for you)", r"don['’]t miss",
                     r"thanks for filling (in|out) this form", r"tech stack selection", r"campus ambassador")
-MARKETING_SENDER = re.compile(r"^(community_?marketing|marketing|newsletter|news|promo(tions)?|events?|offers?)@", re.I)
+MARKETING_SENDER = re.compile(r"^(community_?marketing|marketing|newsletter|news|promo(tions)?|events?|offers?|opportunities|deals)@", re.I)
 OFFER = _rx(r"(pleased|happy|delighted|excited) to (extend|offer|make you)", r"offer letter", r"letter of (offer|intent)",
-            r"job offer\b(?!s)", r"offer of (employment|internship)", r"we('d| would) like to offer", r"extend(ing)? (you )?an offer",
+            r"(your|our|this|the) job offer\b(?!s)", r"offer of (employment|internship)", r"we('d| would) like to offer", r"extend(ing)? (you )?an offer",
             r"congratulations.{0,120}\b(selected|offer)\b")
 REJECTED = _rx(r"unfortunately", r"regret to inform", r"not (be )?moving forward", r"(decided|chosen) (not )?to (move|proceed) "
                r"(forward )?with (other|another)", r"other candidates", r"not (been )?selected", r"will not be (moving|proceeding)",

@@ -40,6 +40,17 @@ def mail(subject, body="", sender="Acme Recruiting <jobs@acme.com>", mid=None, w
     ("Workday Inbox - Your Daily Digest", "Unfortunately, one application was not selected.", "other"),
     ("You made the cut! Round 2 is next | HackCellence 2026", "Round 2 assessment", "other"),
     ("Thanks for filling in this form: Round 2", "", "other"),
+    # receipts that mention interviews as a possible future step are still receipts
+    ("Thank you for applying to GitLab", "We received your application. If you're selected for an interview, "
+     "our team will be in touch.", "received"),
+    ("Thank you for applying to Acme", "Please book a time here: calendly.com/acme", "interview"),
+    ("Cloudflare Recruiting | Application Received - Software Engineer",
+     "We have received your application. Of course, we'll keep you posted.", "received"),
+    ("Your CV was downloaded", "A recruiter downloaded your CV. See job offers for you.", "other"),
+    ("Free course: Python for AI", "Enroll now", "other"),
+    ("⏳LIMITED TIME OFFER - $30 off Annual Subscription", "Ace your next interview with Premium.", "other"),
+    ("Job | Wintech Services | Video Editor", "Apply now and land your dream job offer today.", "other"),
+    ("Offer letter – Acme", "Please find attached your job offer for the AI Intern role.", "offer"),
 ])
 def test_classify(subject, body, kind):
     assert classify(mail(subject, body)) == kind
