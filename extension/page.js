@@ -188,10 +188,18 @@
     el.focus();
     el.click();
     if (v.type) setNative(el, v.type);
-    for (let i = 0; i < 12; i++) {
+    let typed = !!v.type;
+    for (let i = 0; i < 16; i++) {
       await sleep(250);
       const opts = deepAll(document, '[role="option"]').filter(visible);
-      if (!opts.length) continue;
+      if (!opts.length) {
+        // some dropdowns (SmartRecruiters, Workday) only list options once you type: type the first wanted answer
+        if (!typed && i >= 3 && (v.want || []).length) {
+          typed = true;
+          setNative(el, String(v.want[0]).split(/[ (/,]/)[0]);
+        }
+        continue;
+      }
       const wants = (v.want || []).map(norm).filter(Boolean);
       let pick = null;
       for (const w of wants) {

@@ -69,6 +69,7 @@ def _job_context(job: Job) -> JobContext:
 def fill_form(page, fields: list[Field], engine: AnswerEngine, resume: str | None):  # noqa: ANN001
     """Fill every field. Returns (log rows, unresolved required fields with their options)."""
     rows, unresolved = [], []
+    engine.see(fields)
     for pos, f in enumerate(fields):
         label = f.clean_label or f.name or "(unlabelled field)"
         ans = engine.answer(f)

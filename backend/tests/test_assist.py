@@ -92,6 +92,9 @@ def test_learn_and_submitted(client):
     r = client.post("/api/assist/learn", json={"application_id": app_id,
                                                "answers": [{"label": "Codeforces rating", "value": "Not rated yet"}]})
     assert r.json() == {"saved": 1}
+    r = client.post("/api/assist/learn", json={"application_id": app_id,
+                                               "answers": [{"label": "9. What is your PAN card number?", "value": "X"}]})
+    assert r.json() == {"saved": 0}  # IDs you type are never remembered
     with client.app_state.session_factory() as s:
         q = s.query(Question).filter_by(text="Codeforces rating").one()
         assert q.status == QuestionStatus.ANSWERED and q.answer == "Not rated yet"
@@ -150,7 +153,9 @@ def test_page_script_never_submits():
 
     src = (EXT / "page.js").read_text()
     code = re.sub(r"//.*", "", src)  # ignore comments
-    assert ".submit(" not in code and "requestSubmit" not in code and "Enter" not in code and "keydown" not in code
+    assert ".submit(" not in code and "requestSubmit" not in code and "Enter" not in code
+    # keydown is only allowed for navigation (ArrowDown), never Enter
+    assert set(re.findall(r'key:\s*"([^"]+)"', code)) <= {"ArrowDown"}
     # the only things it ever clicks: the field itself (checkbox/combobox), a radio/checkbox option, a dropdown option
     assert set(re.findall(r"(\w+)\.click\(\)", code)) <= {"el", "opt", "pick"}
     assert "pick = opts" in code and 'deepAll(document, \'[role="option"]\')' in code

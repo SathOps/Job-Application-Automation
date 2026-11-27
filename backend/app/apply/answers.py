@@ -34,6 +34,17 @@ COUNTRIES = {
 }
 
 
+# government IDs, bank details, secrets: never saved from forms, never filled
+SENSITIVE = re.compile(r"\bpan\b|pan card|permanent account number|aadha?ar|passport (no|number)|\bssn\b|social security|"
+                       r"national (id|insurance)|voter id|driving licen[cs]e (no|number)|bank account|account number|\bifsc\b|"
+                       r"routing number|credit card|debit card|\bcvv\b|password|\botp\b|one[- ]time (code|password)|"
+                       r"\buan\b|\bpf (no|number)", re.I)
+
+
+MIDDLE = re.compile(r"\bmiddle (name|initial)", re.I)
+NAME_FIELD = re.compile(r"^(legal |your )?(first|middle|last|given|family|full|sur) ?name\b|^surname", re.I)
+
+
 @dataclass
 class JobContext:
     company: str
@@ -74,6 +85,11 @@ class AnswerEngine:
         self.forms = raw.get("form_fields") or {}
         self.answers = raw.get("answers") or {}
         self.ai_calls = 0
+        self.has_middle = False
+
+    def see(self, fields: list[Field]) -> None:
+        """Look at the whole form first: a Middle name field changes what goes in First name."""
+        self.has_middle = self.has_middle or any(MIDDLE.search(f.clean_label) for f in fields)
 
     # ------------------------------------------------------------------ public
 
@@ -83,6 +99,12 @@ class AnswerEngine:
             if re.search(r"cover", label, re.I):
                 return None  # cover letters only when asked; a required one pauses
             return Answer("RESUME", "resume")
+        if SENSITIVE.search(label):
+            return None  # you type these yourself; the app never stores or fills them
+        if NAME_FIELD.search(label):  # your name comes from the profile, never from older typed answers
+            rule = self._rules(f, label)
+            if rule is not None:
+                return rule
         banked = tracker.known_answer(self.session, label)
         if banked is not None:
             return Answer(banked, "answer_bank")
@@ -113,7 +135,8 @@ class AnswerEngine:
         t = self.p.targeting
         lpa_label = bool(re.search(r"lpa|lakh|lac", label, re.I))
         numeric = f.kind == "number"
-        if self.job.job_type == "internship" or re.search(r"stipend|per month|monthly", label, re.I):
+        annual = bool(re.search(r"annual|yearly|per annum|\bctc\b|lpa|lakh", label, re.I))
+        if (self.job.job_type == "internship" and not annual) or re.search(r"stipend|per month|monthly", label, re.I):
             amount = t.min_stipend_inr_per_month or 15000
             return str(amount) if numeric else f"₹{amount:,} per month (negotiable)"
         lpa = t.min_ctc_lpa or 3
@@ -126,7 +149,8 @@ class AnswerEngine:
     # ------------------------------------------------------------------ rules
 
     def _rules(self, f: Field, label: str) -> Answer | None:  # noqa: C901, PLR0911, PLR0912
-        L = label.lower()
+        L = re.sub(r"^(what('s| is) your|please (select|enter|provide|specify|mention|share) (your )?|"
+                   r"(select|enter|provide|specify|mention) your|your)\s+", "", label.lower()).strip()
         i, links = self.ident, self.ident.links
         P = lambda v, note=None: Answer(v, "profile", note)  # noqa: E731
 
@@ -182,8 +206,10 @@ class AnswerEngine:
         # --- identity
         if not short:
             pass
+        elif MIDDLE.search(L):
+            return P(i.middle_name) if i.middle_name else None
         elif re.search(r"^(legal )?first name|^given name", L):
-            return P(i.first_name)
+            return P(i.first_name_alone if self.has_middle and i.first_name_alone else i.first_name)
         if short and re.search(r"^(legal )?last name|^surname|^family name", L):
             return P(i.last_name)
         if re.search(r"preferred (first )?name|nick ?name", L):
@@ -238,6 +264,12 @@ class AnswerEngine:
             return P(i.postal_code) if i.postal_code else None
         if re.search(r"(street )?address", L) and "email" not in L:
             return P(i.address) if i.address else None
+        if re.search(r"preferred (work |job )?(location|city)|location preference|preferred place of (work|posting)", L):
+            prefs = [c for c in (self.p.targeting.focus_locations or []) + (self.p.targeting.locations or [])
+                     if c.lower() != "abroad"]
+            prefs = list(dict.fromkeys(prefs + (["Bengaluru"] if "Bangalore" in prefs else []))) or [i.city]
+            return P({"type": prefs[0], "want": prefs}) if f.kind == "combobox" else P(prefs if f.kind in (
+                "select", "radio") else ", ".join(prefs))
         if short and re.search(r"^(current )?(city|location)|where are you (currently )?(based|located|living)|"
                                r"current location|city of residence|^location", L):
             city = f"{i.city}, {i.state}, {i.country}" if i.state else f"{i.city}, {i.country}"
@@ -318,9 +350,12 @@ class AnswerEngine:
             if re.search(r"\b(in|with|using|of) (?!professional|work|relevant|total|experience)[a-z+#.]{2,}", L.split("experience", 1)[-1]):
                 return None  # years with a specific skill: ask you once
             return P(["0", "0-1", "0 - 1", "Fresher", "Less than 1", "< 1", "None"])
-        if re.search(r"current (ctc|salary|compensation|pay|package)", L):
+        if re.search(r"^(total |overall |relevant )?(work |professional )?experience\??$", L) and f.kind in (
+                "select", "combobox", "radio", "number"):
+            return P(["Fresher", "0", "0-1", "0 - 1", "Less than 1 year", "< 1", "None", "0 years"])
+        if re.search(r"current (annual |yearly |monthly )?(ctc|salary|compensation|pay|package)", L):
             return P("0" if f.kind == "number" else "0 (student, no current salary)")
-        if re.search(r"expected (ctc|salary|compensation|pay|stipend|package)|salary expectation|desired (salary|pay|"
+        if re.search(r"expected (annual |yearly |monthly )?(ctc|salary|compensation|pay|stipend|package)|salary expectation|desired (salary|pay|"
                      r"compensation)|compensation expectation|stipend expectation|what are you looking for in (terms of )?"
                      r"(salary|compensation)", L):
             return P(self._pay(f, L))
@@ -357,10 +392,11 @@ class AnswerEngine:
         if re.search(r"(previously|ever|before) (applied|interviewed)|applied (here|to .{0,30}) before|"
                      r"have you applied", L):
             return Answer("Yes" if tracker.applied_before(self.session, self.job.company) else "No", "tracker")
-        if re.search(r"(previously|ever|currently) (been )?(employed|worked)|former employee|worked (here|for|at) "
+        if re.search(r"(been )?associated with .{0,40}(earlier|before|previously|in the past)|"
+                     r"(previously|ever|currently) (been )?(employed|worked)|former employee|worked (here|for|at) "
                      r".{0,30}before|current or former", L):
             return P("No")
-        if re.search(r"referr|referred by|employee referral|know anyone", L):
+        if re.search(r"\breferr|referred by|employee referral|know anyone", L):
             return P("No") if f.kind in ("radio", "select", "combobox") else (P("N/A") if f.required else None)
         if re.search(r"languages? (you )?(speak|known)|spoken languages", L):
             langs = self.raw.get("spoken_languages") or []

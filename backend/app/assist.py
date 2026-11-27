@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app import tracker
 from app.api import get_session, get_settings
-from app.apply.answers import AnswerEngine, AnswerWriter, JobContext
+from app.apply.answers import SENSITIVE, AnswerEngine, AnswerWriter, JobContext
 from app.apply.fill import choose_option
 from app.apply.formscan import Field
 from app.apply.platforms import fill_method
@@ -251,6 +251,7 @@ def answers(body: AnswersIn, request: Request, session: Session = Depends(get_se
     engine = AnswerEngine(profile, raw, session, ctx, _writer(request, raw, session))
     resume = _resume_for(profile, raw, job, body.page_title)
     out, unresolved = [], []
+    engine.see([Field(key=x.key, label=x.label, kind=x.kind) for x in body.fields])
     for fin in body.fields:
         f = Field(key=fin.key, label=fin.label, kind=fin.kind, required=fin.required, id=fin.id, name=fin.name,
                   options=fin.options, maxlength=fin.maxlength)
@@ -322,8 +323,8 @@ def learn(body: LearnIn, session: Session = Depends(get_session)) -> dict:
     saved = 0
     for a in body.answers:
         label, value = (a.get("label") or "").strip(), (a.get("value") or "").strip()
-        if not label or not value or len(label) > 1000:
-            continue
+        if not label or not value or len(label) > 1000 or SENSITIVE.search(label):
+            continue  # IDs, bank details and secrets are never remembered
         q = tracker.record_question(session, label)
         tracker.answer_question(session, q, value[:8000])
         saved += 1

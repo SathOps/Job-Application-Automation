@@ -6,6 +6,8 @@ One generic scanner covers Greenhouse, Lever and Ashby: it resolves each control
 
 from __future__ import annotations
 
+import re
+
 from dataclasses import dataclass, field
 
 SCAN_JS = r"""
@@ -132,7 +134,8 @@ class Field:
 
     @property
     def clean_label(self) -> str:
-        return self.label.replace("✱", "").rstrip(" *").strip()
+        label = self.label.replace("✱", "").rstrip(" *").strip()
+        return re.sub(r"^(q(uestion)?\s*)?\d{1,2}\s*[.):-]\s+", "", label, flags=re.I)  # "6. What is your Gender?"
 
 
 def scan(page) -> list[Field]:  # noqa: ANN001  (playwright Page)

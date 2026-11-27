@@ -31,6 +31,8 @@ class Identity(_Loose):
     first_name: str
     last_name: str
     preferred_name: str | None = None
+    middle_name: str | None = None       # filled only when a form has a Middle name field
+    first_name_alone: str | None = None  # first name to use when a form also asks for the middle name
     email: str
     phone: str
     city: str
