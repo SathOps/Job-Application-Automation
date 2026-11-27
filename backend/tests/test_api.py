@@ -87,6 +87,16 @@ def test_answering_question_resumes_application(client):
     assert client.post(f"/api/questions/{pending[0]['id']}/answer", json={"answer": ""}).status_code == 422
 
 
+def test_withdrawing_an_application_hides_its_questions(client):
+    ids = _seed(client)
+    assert len(client.get("/api/questions").json()) == 1
+    assert client.get("/api/stats").json()["pending_questions"] == 1
+    assert client.patch(f"/api/applications/{ids[3]}/status", json={"status": "withdrawn"}).status_code == 200
+    assert client.get("/api/questions").json() == []
+    assert client.get("/api/stats").json()["pending_questions"] == 0
+    assert len(client.get("/api/questions?status=all").json()) == 1  # kept, just not asked
+
+
 def test_profile_endpoints_hide_private_fields(client):
     summary = client.get("/api/profile/summary").json()
     assert summary["name"] == "Test Person"

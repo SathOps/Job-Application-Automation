@@ -7,7 +7,7 @@ from datetime import timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import func, or_, select
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app import tracker
@@ -26,6 +26,7 @@ from app.models import (
     JobStatus,
     Question,
     QuestionStatus,
+    application_questions,
     utcnow,
 )
 from app.scheduler import DiscoveryRunner
@@ -165,7 +166,7 @@ def stats(days: int = Query(30, ge=7, le=365), session: Session = Depends(get_se
     jobs_found = session.scalar(select(func.count()).select_from(Job)) or 0
     jobs_skipped = session.scalar(select(func.count()).select_from(Job).where(Job.status == JobStatus.SKIPPED)) or 0
     pending_q = session.scalar(
-        select(func.count()).select_from(Question).where(Question.status == QuestionStatus.PENDING)) or 0
+        select(func.count()).select_from(Question).where(Question.status == QuestionStatus.PENDING, still_wanted())) or 0
 
     return Stats(
         total_applications=total,
@@ -254,12 +255,23 @@ def needs_you(session: Session = Depends(get_session), profile: Profile = Depend
     return [_app_out(a, profile) for a in rows]
 
 
+def still_wanted():
+    """A question is worth asking unless every application it came from was withdrawn (e.g. a company you dropped)."""
+    linked = exists().where(application_questions.c.question_id == Question.id)
+    live = (exists().where(application_questions.c.question_id == Question.id)
+            .where(application_questions.c.application_id == Application.id)
+            .where(Application.status != AppStatus.WITHDRAWN))
+    return or_(~linked, live)
+
+
 @router.get("/questions", response_model=list[QuestionOut])
 def list_questions(status: Literal["pending", "answered", "all"] = "pending",
                    session: Session = Depends(get_session)) -> list[QuestionOut]:
     stmt = select(Question).options(selectinload(Question.applications).selectinload(Application.job))
     if status != "all":
         stmt = stmt.where(Question.status == QuestionStatus(status))
+    if status == "pending":
+        stmt = stmt.where(still_wanted())
     stmt = stmt.order_by(Question.created_at.desc())
     return [_question_out(q) for q in session.scalars(stmt).all()]
 
