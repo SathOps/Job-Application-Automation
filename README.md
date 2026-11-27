@@ -1,6 +1,6 @@
 <div align="center">
 
-# 💼 Job Application Automation
+# Job Application Automation
 
 **Finds internships and fresher jobs, fills in applications with the right resume,<br>
 and tracks every reply, all on your Mac.**
@@ -24,7 +24,7 @@ and tracks every reply, all on your Mac.**
 
 <a id="run-it"></a>
 
-## 🚀 Run it
+## Run it
 
 ```bash
 ./run.sh            # your real tracker
@@ -38,18 +38,18 @@ The dashboard opens by itself at **<http://localhost:8000>**. Needs `uv` and Nod
 > `./run.sh`). That window *is* the app: minimize it, but closing it stops the app. Any other Terminal tabs are safe
 > to close. Closed it by accident? Run `./run.sh` again, or log out and in if autostart is on.
 
-## 🛡️ The ground rules
+## The ground rules
 
 | | |
 |---|---|
-| ✋ **You always press Submit** | The app fills forms and leaves them open. Neither the app nor the Chrome extension has any code that submits a form. |
-| 🔒 **Private stays private** | Fields under `private:` in `profile.yaml` (email, phone, address, date of birth, marks, diversity answers…) are typed into forms locally and stripped from anything sent to the AI. The *Profile* page shows exactly what the AI sees. |
-| 📬 **Gmail is read-only** | Nothing is ever marked read, moved, labelled or deleted, and no email content goes to the AI. |
-| ❓ **Ask once, reuse forever** | A question you haven't answered before pauses that application and shows up under *Questions*. Answer it once and every paused application continues. |
+| **You always press Submit** | The app fills forms and leaves them open. Neither the app nor the Chrome extension has any code that submits a form. |
+| **Private stays private** | Fields under `private:` in `profile.yaml` (email, phone, address, date of birth, marks, diversity answers…) are typed into forms locally and stripped from anything sent to the AI. The *Profile* page shows exactly what the AI sees. |
+| **Gmail is read-only** | Nothing is ever marked read, moved, labelled or deleted, and no email content goes to the AI. |
+| **Ask once, reuse forever** | A question you haven't answered before pauses that application and shows up under *Questions*. Answer it once and every paused application continues. |
 
 <a id="dashboard"></a>
 
-## 📊 Reading the dashboard
+## Reading the dashboard
 
 | Tile | What it means |
 |---|---|
@@ -84,26 +84,26 @@ flowchart LR
 
 <a id="how-it-works"></a>
 
-## ⚙️ How it works
+## How it works
 
 ```mermaid
 flowchart LR
-    S["🔎 Find<br/><sub>career sites + job boards</sub>"] --> M["🎯 Match<br/><sub>filters + Gemini score</sub>"]
-    M --> Q["📋 Line up<br/><sub>best matches queued</sub>"]
-    Q --> F["✍️ Fill<br/><sub>app's Chrome or extension</sub>"]
-    F --> U["✋ You submit"]
-    U --> T["📬 Track<br/><sub>Gmail, read-only</sub>"]
-    T --> D["📊 Dashboard"]
+    S["Find<br/><sub>career sites + job boards</sub>"] --> M["Match<br/><sub>filters + Gemini score</sub>"]
+    M --> Q["Line up<br/><sub>best matches queued</sub>"]
+    Q --> F["Fill<br/><sub>app's Chrome or extension</sub>"]
+    F --> U["You submit"]
+    U --> T["Track<br/><sub>Gmail, read-only</sub>"]
+    T --> D["Dashboard"]
 ```
 
 | Stage | What happens |
 |---|---|
-| 🔎&nbsp;**Find** | Every 6 hours: company career sites (Greenhouse, Lever, Ashby, SmartRecruiters, Workday) from `data/companies.yaml`, plus LinkedIn, Internshala, Unstop and Wellfound through their **public pages, never logged in**. Requests are few and paced, and a site that pushes back is skipped until next time. Naukri blocks this, so it isn't searched. |
-| 🎯&nbsp;**Match** | Rule filters (level, role type, location, pay, visa), then Gemini picks the role family and scores the match. Without a key it falls back to keyword matching. |
-| ✍️&nbsp;**Fill** | **Greenhouse, Lever, Ashby:** press *Fill forms now* and the app's own Chrome window (`data/browser-profile`) opens one tab per job. It uploads the resume first, then fills every field from your answer bank → profile rules → Gemini (open-ended questions only). Each form gets a screenshot and an answer log. **Job boards, Workday, SmartRecruiters:** use the Chrome extension in your own Chrome, so the app never drives your logged-in accounts. |
-| ✋&nbsp;**Submit** | You check each tab and press Submit. While the window is open, the app marks an application as applied when the site confirms it. |
-| 📬&nbsp;**Track** | Every 30 minutes the app reads Gmail and moves applications forward. Statuses never move backwards. See [Inbox tracking](#inbox-tracking). |
-| 🔔&nbsp;**Notify** | Mac notifications for new jobs, forms ready, interviews, assessments, offers and rejections. Emails to yourself for interviews, assessments and offers only. |
+| **Find** | Every 6 hours: company career sites (Greenhouse, Lever, Ashby, SmartRecruiters, Workday) from `data/companies.yaml`, plus LinkedIn, Internshala, Unstop and Wellfound through their **public pages, never logged in**. Requests are few and paced, and a site that pushes back is skipped until next time. Naukri blocks this, so it isn't searched. |
+| **Match** | Rule filters (level, role type, location, pay, visa), then Gemini picks the role family and scores the match. Without a key it falls back to keyword matching. |
+| **Fill** | **Greenhouse, Lever, Ashby:** press *Fill forms now* and the app's own Chrome window (`data/browser-profile`) opens one tab per job. It uploads the resume first, then fills every field from your answer bank → profile rules → Gemini (open-ended questions only). Each form gets a screenshot and an answer log. **Job boards, Workday, SmartRecruiters:** use the Chrome extension in your own Chrome, so the app never drives your logged-in accounts. |
+| **Submit** | You check each tab and press Submit. While the window is open, the app marks an application as applied when the site confirms it. |
+| **Track** | Every 30 minutes the app reads Gmail and moves applications forward. Statuses never move backwards. See [Inbox tracking](#inbox-tracking). |
+| **Notify** | Mac notifications for new jobs, forms ready, interviews, assessments, offers and rejections. Emails to yourself for interviews, assessments and offers only. |
 
 > [!WARNING]
 > **Job boards and their terms.** LinkedIn and some other boards don't allow automated access, even to public pages.
@@ -112,7 +112,7 @@ flowchart LR
 
 <a id="inbox-tracking"></a>
 
-## 📬 Inbox tracking
+## Inbox tracking
 
 Job emails are sorted by rules on your Mac into **confirmation → assessment / interview → offer or rejection**, and
 the matching application moves forward.
@@ -132,15 +132,15 @@ remove one.
 
 | Also automatic | |
 |---|---|
-| 🔁 **Duplicates** | The same email from the same sender within 3 weeks is hidden and doesn't notify you twice. |
-| 🚫 **Dismissed senders** | Once you press *Not about my applications*, later emails of that kind from that sender are dismissed too. |
-| 🔢 **Honest counts** | Inbox totals leave out dismissed and duplicate emails. |
+| **Duplicates** | The same email from the same sender within 3 weeks is hidden and doesn't notify you twice. |
+| **Dismissed senders** | Once you press *Not about my applications*, later emails of that kind from that sender are dismissed too. |
+| **Honest counts** | Inbox totals leave out dismissed and duplicate emails. |
 
 > [!NOTE]
 > Only emails that don't say which company they're from (for example, a recruiter writing from a personal Gmail) wait
 > on the **Inbox** page under *Couldn't tell which company*, for you to link or dismiss.
 
-## 📄 Resumes
+## Resumes
 
 All 8 resumes are **generated** from `data/profile.yaml`. The facts are written once, and its `resume:` section says
 which lines go on which role-family resume. Edit that file, never the PDFs.
@@ -167,20 +167,20 @@ which lines go on which role-family resume. Edit that file, never the PDFs.
 
 </details>
 
-## 🌙 Running on its own
+## Running on its own
 
 | | |
 |---|---|
-| ☕ **Stays awake** | `./run.sh` keeps the Mac awake while the app runs (the screen still turns off). With the lid closed it sleeps anyway unless it's on the charger with an external display, so leave the lid open. |
-| 🕔 **Overnight filling** | At `settings.overnight_fill_at` (default `"05:00"`, `"off"` to stop), queued company-site forms are filled and left open for you to check and submit in the morning. Runs once a day, only up to 3 hours after that time, and only if something is queued. |
-| 🔄 **Start at login** | `./autostart.sh on` opens a Terminal window at login that runs the app. macOS doesn't let background programs read the Desktop, so it goes through Terminal; allow Terminal's Desktop prompt once. `./autostart.sh off` undoes it, and `./autostart.sh status` checks it. |
+| **Stays awake** | `./run.sh` keeps the Mac awake while the app runs (the screen still turns off). With the lid closed it sleeps anyway unless it's on the charger with an external display, so leave the lid open. |
+| **Overnight filling** | At `settings.overnight_fill_at` (default `"05:00"`, `"off"` to stop), queued company-site forms are filled and left open for you to check and submit in the morning. Runs once a day, only up to 3 hours after that time, and only if something is queued. With the lid closed it waits until you open it (still within those 3 hours), and if Chrome freezes for 15 minutes the app closes it and leaves the rest lined up. |
+| **Start at login** | `./autostart.sh on` opens a Terminal window at login that runs the app. macOS doesn't let background programs read the Desktop, so it goes through Terminal; allow Terminal's Desktop prompt once. `./autostart.sh off` undoes it, and `./autostart.sh status` checks it. |
 
 <a id="setup"></a>
 
-## 🛠️ One-time setup
+## One-time setup
 
 <details>
-<summary><b>📧 Gmail</b> (for inbox tracking and email notifications)</summary>
+<summary><b>Gmail</b> (for inbox tracking and email notifications)</summary>
 <br>
 
 1. Turn on 2-Step Verification for your Google account (Google Account → Security).
@@ -193,7 +193,7 @@ You can revoke the password any time on the same page. Check frequency: `setting
 </details>
 
 <details>
-<summary><b>🧩 Chrome extension</b> (for job boards, Workday and SmartRecruiters)</summary>
+<summary><b>Chrome extension</b> (for job boards, Workday and SmartRecruiters)</summary>
 <br>
 
 1. In Chrome, open `chrome://extensions` and switch on **Developer mode**.
@@ -204,7 +204,7 @@ You can revoke the password any time on the same page. Check frequency: `setting
 |---|---|
 | fills only empty fields | keeps anything the site pre-filled from your profile |
 | uploads the right resume | matched to the job's role family |
-| colour-codes answers | 🟪 AI-written · 🟨 needs you |
+| colour-codes answers | Purple: AI-written · Yellow: needs you |
 | handles multi-step forms | press Next on the site, then *Fill* again |
 | learns | after you submit, click **I submitted it** to save new answers |
 | moves through your queue | **Open next job**, within the daily limits in `settings.daily_limits` |
@@ -213,11 +213,11 @@ You can revoke the password any time on the same page. Check frequency: `setting
 
 <a id="files"></a>
 
-## 📁 Where things live
+## Where things live
 
 | Path | What it is |
 |---|---|
-| `data/profile.yaml` | ⭐ **The knowledge base.** Everything the app says about you comes from here. |
+| `data/profile.yaml` | **The knowledge base.** Everything the app says about you comes from here. |
 | `data/tracker.db` | Your applications, their history and the question/answer bank (SQLite). |
 | `data/companies.yaml` | Company career sites the job finder checks. Add or pause companies here. |
 | `resumes/` | One generated PDF per role family, plus `ATS-report.md`. |
@@ -231,7 +231,7 @@ You can revoke the password any time on the same page. Check frequency: `setting
 | `frontend/` | Dashboard (React + Vite + Tailwind + Recharts). |
 | `extension/` | The Chrome extension. |
 
-## 🧑‍💻 Development
+## Development
 
 ```bash
 cd backend && uv run pytest                    # backend tests
@@ -243,13 +243,13 @@ cd frontend && npm run dev                     # dashboard with hot reload on :5
 <summary><b>Build history</b></summary>
 <br>
 
-| Phase | | What it added |
+| Phase | Status | What it added |
 |---|---|---|
-| 1 | ✅ | Foundation: knowledge base, tracker, dashboard |
-| 2 | ✅ | Finding jobs on company career sites, rule filters, Gemini matching |
-| 3 | ✅ | Filling forms in the app's Chrome (Greenhouse, Lever, Ashby) |
-| 3b | ✅ | Job boards through public pages + the Chrome extension |
-| 4 | ✅ | Gmail tracking (read-only) and notifications |
-| 4b | ✅ | Adding applications from your inbox, duplicates, dismissed senders |
+| 1 | Complete | Foundation: knowledge base, tracker, dashboard |
+| 2 | Complete | Finding jobs on company career sites, rule filters, Gemini matching |
+| 3 | Complete | Filling forms in the app's Chrome (Greenhouse, Lever, Ashby) |
+| 3b | Complete | Job boards through public pages + the Chrome extension |
+| 4 | Complete | Gmail tracking (read-only) and notifications |
+| 4b | Complete | Adding applications from your inbox, duplicates, dismissed senders |
 
 </details>
