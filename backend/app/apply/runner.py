@@ -36,6 +36,7 @@ from app.profile import Profile, load_profile_with_raw
 log = logging.getLogger(__name__)
 MAX_ATTEMPTS = 3
 WATCH_HOURS = 3  # how long the filled tabs are watched for your submissions before the app lets go
+STALL_MINUTES = 15  # one form taking longer than this means Chrome froze (e.g. the Mac slept mid-run)
 DEFAULTS = {"apply_batch_size": "10"}
 
 
@@ -103,8 +104,11 @@ class ApplyContext:
         self.settings, self.writer, self.on_progress = settings, writer, on_progress
         self.shots = settings.data_dir / "screenshots"
         self.shots.mkdir(parents=True, exist_ok=True)
+        self.last_progress = time.monotonic()  # doesn't advance while the Mac sleeps, so sleeping isn't a stall
+        self.stalled = threading.Event()
 
     def progress(self, msg: str) -> None:
+        self.last_progress = time.monotonic()
         self.run.progress = msg[:300]
         self.session.commit()
         if self.on_progress:
@@ -174,6 +178,9 @@ def process_application(ctx: ApplyContext, browser, app: Application):  # noqa: 
         keep_open = True
         return Outcome.FILLED, page
     except Exception as exc:  # noqa: BLE001
+        if ctx.stalled.is_set():  # Chrome froze and was closed: not this form's fault, it stays lined up
+            app.attempts -= 1
+            return Outcome.FAILED, None
         reason = str(exc).splitlines()[0][:200]
         ctx.error(f"{job.company} – {job.title}: {reason}")
         if app.attempts >= MAX_ATTEMPTS:
@@ -226,8 +233,14 @@ def watch_open_tabs(ctx: ApplyContext, open_pages: dict[int, object], stop: thre
 
 def run_apply(factory: sessionmaker[Session], settings: Settings, *, run_id: int | None = None, browser=None,  # noqa: ANN001
               limit: int | None = None, app_ids: list[int] | None = None, on_progress=None,  # noqa: ANN001
-              watch: bool = True, stop: threading.Event | None = None) -> int:
-    from app.apply.browser import browser_session
+              watch: bool = True, stop: threading.Event | None = None, stall_seconds: float | None = None,
+              kill=None) -> int:  # noqa: ANN001
+    from app.apply.browser import browser_session, kill_browser
+
+    profile_dir = settings.data_dir / "browser-profile"
+    if stall_seconds is None and browser is None:
+        stall_seconds = STALL_MINUTES * 60
+    kill = kill or (lambda: kill_browser(profile_dir))
 
     s = factory()
     run = s.get(ApplyRun, run_id) if run_id else None
@@ -254,11 +267,39 @@ def run_apply(factory: sessionmaker[Session], settings: Settings, *, run_id: int
             stmt = stmt.where(Application.id.in_(app_ids))
         apps = s.scalars(stmt.order_by(Job.priority.desc().nulls_last(), Application.id).limit(batch)).all()
 
+        def watchdog(filling_done: threading.Event) -> None:
+            while not filling_done.wait(min(30.0, stall_seconds / 4)):
+                if time.monotonic() - ctx.last_progress > stall_seconds:
+                    log.warning("Fill run %s: Chrome stopped responding, closing it", run_id)
+                    ctx.stalled.set()
+                    kill()
+                    return
+
         def work(br) -> None:  # noqa: ANN001
             open_pages: dict[int, object] = {}
+            filling_done = threading.Event()
+            if stall_seconds:
+                threading.Thread(target=watchdog, args=(filling_done,), name=f"fill-{run_id}-watchdog",
+                                 daemon=True).start()
+            try:
+                fill_all(br, open_pages)
+            finally:
+                filling_done.set()
+            if ctx.stalled.is_set():
+                ctx.error("Chrome stopped responding (the Mac probably went to sleep), so the app closed it. "
+                          "Forms it hadn't finished are still lined up: press Fill forms now to try again.")
+                return
+            if watch and open_pages:
+                watch_open_tabs(ctx, open_pages, stop)
+
+        def fill_all(br, open_pages: dict[int, object]) -> None:  # noqa: ANN001
             for n, app in enumerate(apps, 1):
+                if ctx.stalled.is_set():
+                    break
                 ctx.progress(f"Filling {n}/{len(apps)}: {app.job.company} – {app.job.title}")
                 outcome, page = process_application(ctx, br, app)
+                if ctx.stalled.is_set():
+                    break
                 run.processed += 1
                 if outcome == Outcome.FILLED:
                     run.practiced += 1  # column reused: forms filled and left open for you
@@ -270,8 +311,6 @@ def run_apply(factory: sessionmaker[Session], settings: Settings, *, run_id: int
                 s.commit()
                 if n < len(apps):
                     time.sleep(random.uniform(2, 5))
-            if watch and open_pages:
-                watch_open_tabs(ctx, open_pages, stop)
 
         if apps:
             if browser is not None:

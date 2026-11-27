@@ -3,12 +3,15 @@ leaves them open, so they're ready when you wake up. Nothing is ever submitted: 
 
 It runs once a day, only within a few hours after the set time (so Chrome never pops up in the middle of your day
 because the Mac woke late), only if something is queued, and never while a Chrome window from an earlier run is
-still open.
+still open. It also waits while the Mac is asleep with the lid closed: macOS wakes it for a few seconds now and then
+("dark wake"), and a run started in one of those freezes when it falls back asleep.
 """
 
 from __future__ import annotations
 
 import logging
+import re
+import subprocess
 import threading
 from datetime import date, datetime, time, timedelta
 
@@ -35,6 +38,22 @@ def parse_time(value) -> time | None:  # noqa: ANN001
     return time(int(h) % 24, int(m or 0))
 
 
+def lid_closed_and_asleep(ioreg_output: str | None = None) -> bool:
+    """True when the lid is closed and that puts the Mac to sleep (no external display keeping it awake)."""
+    if ioreg_output is None:
+        try:
+            ioreg_output = subprocess.run(["ioreg", "-r", "-k", "AppleClamshellState", "-d", "4"], capture_output=True,
+                                          text=True, timeout=10).stdout
+        except Exception:  # noqa: BLE001  (not a Mac, or ioreg missing: assume awake)
+            return False
+
+    def flag(key: str) -> bool:
+        m = re.search(rf'"{key}"\s*=\s*(Yes|No)', ioreg_output)
+        return bool(m and m.group(1) == "Yes")
+
+    return flag("AppleClamshellState") and flag("AppleClamshellCausesSleep")
+
+
 def due(now: datetime, at: time | None, last_day: date | None, window_hours: float = WINDOW_HOURS) -> bool:
     """Whether a run should start now (local time). At most once per day, within the window after `at`."""
     if at is None:
@@ -56,6 +75,7 @@ class OvernightFill:
     def __init__(self, factory: sessionmaker[Session], settings: Settings, apply_runner):  # noqa: ANN001
         self.factory, self.settings, self.runner = factory, settings, apply_runner
         self._stop = threading.Event()
+        self.asleep = lid_closed_and_asleep
 
     def fill_at(self) -> time | None:
         try:
@@ -86,6 +106,8 @@ class OvernightFill:
                 Application.status == AppStatus.QUEUED, Job.source.in_(APP_SOURCES))) or 0
             if self.runner.running_id is not None:
                 return None  # yesterday's Chrome window is still open: try again in a minute
+            if queued and self.asleep():
+                return None  # lid closed: wait for a real wake (still inside the window) instead of freezing
             row = s.get(AppSetting, LAST_KEY)  # mark the day as done even if nothing was queued
             if row:
                 row.value = now.date().isoformat()

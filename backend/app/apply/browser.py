@@ -5,8 +5,32 @@ Sign-ins you make in this window (e.g. LinkedIn, for Phase 3b) stay there; the a
 
 from __future__ import annotations
 
+import os
+import signal
+import subprocess
 from contextlib import contextmanager
 from pathlib import Path
+
+
+def kill_browser(profile_dir: Path, ps_output: str | None = None) -> list[int]:
+    """Force-quit the app's Chrome (only the one using this profile folder, never your own Chrome). Returns the pids.
+
+    Used when Chrome stops responding, e.g. after the Mac slept in the middle of a run.
+    """
+    marker = f"--user-data-dir={profile_dir}"
+    if ps_output is None:
+        ps_output = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout
+    pids = []
+    for line in ps_output.splitlines():
+        pid, _, cmd = line.strip().partition(" ")
+        if marker in cmd and pid.isdigit():
+            pids.append(int(pid))
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+    return pids
 
 
 @contextmanager
@@ -24,4 +48,7 @@ def browser_session(profile_dir: Path, *, headless: bool = False):
         try:
             yield ctx
         finally:
-            ctx.close()
+            try:
+                ctx.close()
+            except Exception:  # noqa: BLE001  (Chrome already gone, e.g. force-quit after it froze)
+                pass

@@ -15,12 +15,14 @@ def _rx(*parts: str) -> re.Pattern[str]:
 NOT_ABOUT_YOU = _rx(r"job alert", r"jobs? (you may be interested|for you|matching your|recommended)", r"recommended jobs",
                     r"new jobs? (posted|in|near|for)", r"people you may know", r"newsletter", r"weekly digest",
                     r"is hiring\b.{0,40}(see|view) jobs", r"\d+\+? new (jobs|opportunities)", r"apply to these jobs",
-                    r"profile (was )?viewed", r"who viewed your profile", r"webinar", r"course", r"% off",
+                    r"profile (was )?viewed", r"who viewed your profile", r"webinar", r"\b(free|online|new|our|this|paid) courses?\b",
+                    r"\bcourses? (on|in|for|starts?)\b", r"% off", r"your (cv|resume) (was|has been) (downloaded|viewed)",
+                    r"recruiters? (have |has )?(viewed|downloaded) your",
                     r"daily digest", r"hackathon", r"hackcellence", r"got something (fun|for you)", r"don['’]t miss",
                     r"thanks for filling (in|out) this form", r"tech stack selection", r"campus ambassador")
 MARKETING_SENDER = re.compile(r"^(community_?marketing|marketing|newsletter|news|promo(tions)?|events?|offers?)@", re.I)
 OFFER = _rx(r"(pleased|happy|delighted|excited) to (extend|offer|make you)", r"offer letter", r"letter of (offer|intent)",
-            r"job offer", r"offer of (employment|internship)", r"we('d| would) like to offer", r"extend(ing)? (you )?an offer",
+            r"job offer\b(?!s)", r"offer of (employment|internship)", r"we('d| would) like to offer", r"extend(ing)? (you )?an offer",
             r"congratulations.{0,120}\b(selected|offer)\b")
 REJECTED = _rx(r"unfortunately", r"regret to inform", r"not (be )?moving forward", r"(decided|chosen) (not )?to (move|proceed) "
                r"(forward )?with (other|another)", r"other candidates", r"not (been )?selected", r"will not be (moving|proceeding)",
@@ -35,6 +37,10 @@ INTERVIEW = _rx(r"\binterview", r"schedule (a|your|the) (call|chat|conversation|
 RECEIVED = _rx(r"thank(s| you) for (applying|your application|your interest in)", r"application (has been |was )?(received|submitted|sent)",
                r"we('ve| have) received your application", r"received your application", r"your application (to|for) .{0,80} (has been|was) (received|sent|submitted)",
                r"application was sent to", r"successfully applied", r"applied successfully")
+# an actual next step, not just "if you're selected for an interview we'll be in touch"
+INVITE = _rx(r"calendly\.com", r"book a (time|slot)", r"share your availability", r"your availability for",
+             r"schedule (a|your|the) (call|chat|conversation|time|meeting|round|interview)", r"invite you (to|for) (an? )?interview",
+             r"invitation (to|for) (an? )?interview")
 
 def classify(mail: Mail) -> str:
     """offer | rejected | assessment | interview | received | other"""
@@ -42,8 +48,8 @@ def classify(mail: Mail) -> str:
     sender_addr = mail.sender.split("<")[-1].strip(" >").lower()
     if MARKETING_SENDER.search(sender_addr):
         return "other"
-    if NOT_ABOUT_YOU.search(mail.subject) or (NOT_ABOUT_YOU.search(head) and not (REJECTED.search(head) or
-                                                                                  INTERVIEW.search(mail.subject))):
+    if NOT_ABOUT_YOU.search(mail.subject) or (NOT_ABOUT_YOU.search(head) and not (
+            REJECTED.search(head) or INTERVIEW.search(mail.subject) or RECEIVED.search(mail.subject))):
         return "other"
     if OFFER.search(head):
         return "offer"
@@ -54,6 +60,11 @@ def classify(mail: Mail) -> str:
         return "interview"
     if ASSESSMENT.search(mail.subject):
         return "assessment"
+    # "Thank you for applying" receipts often mention interviews or assessments as future steps
+    if RECEIVED.search(mail.subject):
+        if INVITE.search(head):
+            return "interview"
+        return "received"
     if ASSESSMENT.search(head):
         return "assessment"
     if INTERVIEW.search(head):
