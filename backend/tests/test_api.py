@@ -104,3 +104,26 @@ def test_profile_endpoints_hide_private_fields(client):
     assert summary["readiness"][0]["level"] == "blocker"
     ai = client.get("/api/profile/ai-view").text
     assert "test@example.com" not in ai and "1 Test Street" not in ai
+
+
+def test_skipping_a_question_withdraws_the_jobs_waiting_on_it(client):
+    from app import tracker
+    from app.models import AppStatus, Application, Job, JobStatus
+
+    s = client.app_state.session_factory()
+    job, _ = tracker.upsert_job(s, source="greenhouse", external_id="acme:9", url="https://e.com/9", company="Acme",
+                                title="ML Intern", status=JobStatus.MATCHED)
+    job.role_family = "ai_ml_engineer"
+    from app.profile import load_profile
+    from tests.conftest import FIXTURE_PROFILE
+    app = tracker.create_application(s, job, load_profile(FIXTURE_PROFILE))
+    q = tracker.record_question(s, "Describe your MS program", application=app)
+    tracker.set_status(s, app, AppStatus.NEEDS_INPUT, "Paused")
+    s.commit()
+    qid, app_id = q.id, app.id
+    s.close()
+    r = client.post(f"/api/questions/{qid}/skip")
+    assert r.status_code == 200 and r.json()["withdrawn_application_ids"] == [app_id]
+    s = client.app_state.session_factory()
+    assert s.get(Application, app_id).status == AppStatus.WITHDRAWN
+    s.close()

@@ -9,12 +9,19 @@ import { useInvalidateAll } from "./ApplicationDrawer";
 const fieldCls =
   "w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink placeholder:text-ink-3 focus:border-accent focus:outline-none";
 
+// "Are you… / Do you… / Will you…?" and single tick boxes ("… — on") are yes/no questions
+const YES_NO = /^(are|do|does|did|have|has|will|would|can|could|is|were|was|should)\b/i;
+const isYesNo = (q: Question) => q.field_type === "checkbox" || (!q.options?.length && YES_NO.test(cleanText(q.text)));
+/** The question as asked: no "— on" from single tick boxes. */
+export const cleanText = (t: string) => t.replace(/\s+—\s+on$/i, "").trim();
+
 function AnswerForm({ q, onDone }: { q: Question; onDone?: () => void }) {
   const invalidate = useInvalidateAll();
   const [value, setValue] = useState(q.answer ?? "");
+  const [own, setOwn] = useState(false);
   const [result, setResult] = useState<string | null>(null);
   const m = useMutation({
-    mutationFn: () => api.answer(q.id, value),
+    mutationFn: (v: string) => api.answer(q.id, v),
     onSuccess: (r) => {
       const n = r.resumed_application_ids.length;
       setResult(n ? `Saved. ${n} application${n === 1 ? "" : "s"} back in the queue.` : "Saved.");
@@ -22,22 +29,26 @@ function AnswerForm({ q, onDone }: { q: Question; onDone?: () => void }) {
       onDone?.();
     },
   });
-  const hasOptions = !!q.options?.length;
+  const choices = q.options?.length ? q.options : isYesNo(q) ? ["Yes", "No"] : [];
+  const showChoices = choices.length > 0 && !own;
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        if (value.trim()) m.mutate();
+        if (value.trim()) m.mutate(value.trim());
       }}
       className="mt-3"
     >
-      {hasOptions ? (
-        <div className="flex flex-wrap gap-2">
-          {q.options!.map((o) => (
+      {showChoices ? (
+        <div className="flex flex-wrap items-center gap-2">
+          {choices.map((o) => (
             <button
               type="button"
               key={o}
-              onClick={() => setValue(o)}
+              onClick={() => {
+                setValue(o);
+                if (choices.length <= 2 && !q.options?.length) m.mutate(o); // Yes / No: one click saves
+              }}
               className={cx(
                 "rounded-lg border px-3 py-1.5 text-sm transition",
                 value === o ? "border-accent bg-accent-soft text-accent-ink" : "border-line bg-surface text-ink-2 hover:text-ink",
@@ -46,6 +57,9 @@ function AnswerForm({ q, onDone }: { q: Question; onDone?: () => void }) {
               {o}
             </button>
           ))}
+          <button type="button" onClick={() => { setOwn(true); setValue(""); }} className="text-xs text-ink-3 hover:text-ink hover:underline">
+            Other answer
+          </button>
         </div>
       ) : (
         <textarea
@@ -57,13 +71,40 @@ function AnswerForm({ q, onDone }: { q: Question; onDone?: () => void }) {
         />
       )}
       <div className="mt-2 flex items-center gap-3">
-        <Button type="submit" size="sm" variant="primary" disabled={!value.trim() || m.isPending}>
-          Save answer
-        </Button>
+        {!(showChoices && choices.length <= 2 && !q.options?.length) && (
+          <Button type="submit" size="sm" variant="primary" disabled={!value.trim() || m.isPending}>
+            Save answer
+          </Button>
+        )}
+        {own && choices.length > 0 && (
+          <button type="button" onClick={() => setOwn(false)} className="text-xs text-ink-3 hover:text-ink hover:underline">
+            Back to choices
+          </button>
+        )}
         {result && <span className="text-xs text-good-ink">{result}</span>}
         {m.error && <span className="text-xs text-critical">{(m.error as Error).message}</span>}
       </div>
     </form>
+  );
+}
+
+/** "Skip these jobs": for a question you won't answer, withdraw the applications waiting on it. */
+function SkipButton({ q }: { q: Question }) {
+  const invalidate = useInvalidateAll();
+  const [sure, setSure] = useState(false);
+  const m = useMutation({ mutationFn: () => api.skipQuestion(q.id), onSuccess: () => invalidate() });
+  if (!sure)
+    return (
+      <button type="button" onClick={() => setSure(true)} className="shrink-0 text-xs text-ink-3 hover:text-ink hover:underline">
+        Skip {q.waiting_applications === 1 ? "this job" : "these jobs"}
+      </button>
+    );
+  return (
+    <span className="flex shrink-0 items-center gap-2 text-xs">
+      <span className="text-ink-2">Withdraw {q.waiting_applications} application{q.waiting_applications === 1 ? "" : "s"}?</span>
+      <Button size="sm" variant="ghost" onClick={() => m.mutate()} disabled={m.isPending}>Withdraw</Button>
+      <button type="button" onClick={() => setSure(false)} className="text-ink-3 hover:underline">Cancel</button>
+    </span>
   );
 }
 
@@ -74,7 +115,7 @@ function Answered({ q }: { q: Question }) {
       <div className="flex items-start gap-3">
         <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-good" aria-hidden />
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-medium text-ink">{q.text}</p>
+          <p className="text-sm font-medium text-ink">{cleanText(q.text)}</p>
           {!editing && <p className="mt-1 text-sm whitespace-pre-line text-ink-2">{q.answer}</p>}
           <p className="mt-1 text-xs text-ink-3">
             Answered {relTime(q.answered_at)} · reused {q.times_used} time{q.times_used === 1 ? "" : "s"}
@@ -107,7 +148,7 @@ export default function Questions() {
     <>
       <PageHeader
         title="Questions"
-        subtitle="When a form asks something you haven't answered before, the application pauses and the question lands here. Answer once; it's reused forever."
+        subtitle="Questions your profile can't answer. Answer once and it's reused on every form; skip a question to withdraw the jobs waiting on it."
       />
       <Card title={`New questions · ${pending.data!.length}`}>
         {pending.data!.length === 0 ? (
@@ -116,10 +157,17 @@ export default function Questions() {
           <ul className="divide-y divide-line">
             {pending.data!.map((q) => (
               <li key={q.id} className="py-4 first:pt-0">
-                <p className="font-medium text-ink">{q.text}</p>
-                <p className="mt-1 text-xs text-ink-3">
-                  Seen {relTime(q.created_at)} · {q.waiting_applications} application{q.waiting_applications === 1 ? "" : "s"} waiting
-                  {q.companies.length > 0 && ` · ${q.companies.join(", ")}`}
+                <div className="flex items-start gap-3">
+                  <p className="min-w-0 flex-1 font-medium text-ink">{cleanText(q.text)}</p>
+                  {q.waiting_applications > 0 && <SkipButton q={q} />}
+                </div>
+                <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-ink-3">
+                  {q.companies.map((c) => (
+                    <span key={c} className="rounded-md bg-surface-2 px-1.5 py-0.5 text-ink-2">{c}</span>
+                  ))}
+                  <span>
+                    {q.waiting_applications} application{q.waiting_applications === 1 ? "" : "s"} waiting · seen {relTime(q.created_at)}
+                  </span>
                 </p>
                 <AnswerForm q={q} />
               </li>

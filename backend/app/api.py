@@ -285,6 +285,32 @@ def answer_question(question_id: int, body: AnswerIn, session: Session = Depends
     return AnswerResult(question=_question_out(q), resumed_application_ids=[a.id for a in resumed])
 
 
+@router.post("/questions/{question_id}/skip")
+def skip_question(question_id: int, session: Session = Depends(get_session)) -> dict:
+    """A question you won't answer (e.g. "Describe your MS program" when you're doing a B.Tech): the applications
+    waiting on it are withdrawn and the question is removed."""
+    q = session.get(Question, question_id)
+    if q is None:
+        raise HTTPException(404, "Question not found")
+    withdrawn = []
+    for app in list(q.applications):
+        if app.status == AppStatus.NEEDS_INPUT:
+            tracker.set_status(session, app, AppStatus.WITHDRAWN, f"Skipped: you chose not to answer “{q.text[:80]}”")
+            withdrawn.append(app.id)
+    q.applications.clear()
+    session.delete(q)
+    session.commit()
+    return {"withdrawn_application_ids": withdrawn}
+
+
+def _work_auth_summary(profile) -> list[dict]:  # noqa: ANN001
+    """How sponsorship / visa questions are answered, per country (from profile.yaml work_authorization)."""
+    from app.filters import needs_sponsorship, needs_visa
+
+    return [{"country": c if c != "other" else "Other countries", "sponsorship": needs_sponsorship(profile, c),
+             "visa": needs_visa(profile, c)} for c in ("India", "United States", "other")]
+
+
 @router.get("/profile/summary")
 def profile_summary(settings: Settings = Depends(get_settings)) -> dict:
     profile, raw = load_profile_with_raw(settings.profile_path)
@@ -304,6 +330,7 @@ def profile_summary(settings: Settings = Depends(get_settings)) -> dict:
             "certifications": len(((raw.get("achievements") or {}).get("certifications")) or []),
         },
         "targeting": profile.targeting.model_dump(exclude={"role_families"}),
+        "work_authorization": _work_auth_summary(profile),
         "settings": profile.settings.model_dump(),
         "resumes": resume_coverage(profile, settings.resumes_dir),
         "readiness": readiness(profile, raw, settings.resumes_dir),

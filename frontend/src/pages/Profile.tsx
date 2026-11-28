@@ -89,6 +89,26 @@ export default function Profile() {
           <dl className="-my-2.5 divide-y divide-line">
             <Field label="Job types">{t.job_types.map((j) => (j === "full_time" ? "Full-time" : "Internship")).join(" · ")}</Field>
             <Field label="Locations (ranked)"><Chips items={[...t.locations, ...(t.remote_ok ? ["Remote"] : [])]} /></Field>
+            {!!t.avoid_locations?.length && (
+              <Field label="Never in">
+                <Chips items={t.avoid_locations} />
+                <span className="mt-1 block text-xs text-ink-3">Kept only when the post also lists a city you want</span>
+              </Field>
+            )}
+            {!!d.work_authorization?.length && (
+              <Field label="Work authorization">
+                <ul className="space-y-0.5 text-sm">
+                  {d.work_authorization.map((w) => (
+                    <li key={w.country}>
+                      <span className="text-ink">{w.country}:</span>{" "}
+                      <span className="text-ink-2">
+                        {w.sponsorship ? "needs sponsorship" : "no sponsorship needed"} · {w.visa ? "needs a visa" : "no visa needed"}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </Field>
+            )}
             <Field label="Minimum stipend">{t.min_stipend_inr_per_month ? `₹${t.min_stipend_inr_per_month.toLocaleString("en-IN")}/month` : "—"}</Field>
             <Field label="Minimum CTC">{t.min_ctc_lpa ? `₹${t.min_ctc_lpa} LPA` : "—"}</Field>
             <Field label="Dream companies"><Chips items={t.dream_companies} /></Field>

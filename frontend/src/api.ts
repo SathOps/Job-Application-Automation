@@ -192,7 +192,9 @@ export interface ProfileSummary {
     dream_companies: string[];
     blacklist: string[];
     max_applications_per_day: number | null;
+    avoid_locations?: string[];
   };
+  work_authorization?: { country: string; sponsorship: boolean; visa: boolean }[];
   settings: Record<string, unknown> & {
     platforms: string[];
     notifications: string[];
@@ -339,6 +341,8 @@ export const api = {
   stopFill: () => request<{ stopping: boolean }>("/api/apply/stop", { method: "POST" }),
   refill: (id: number) => request<ApplicationDetail>(`/api/applications/${id}/refill`, { method: "POST" }),
   screenshotUrl: (id: number, v?: string | null) => `/api/applications/${id}/screenshot${v ? `?v=${encodeURIComponent(v)}` : ""}`,
+  skipQuestion: (id: number) =>
+    request<{ withdrawn_application_ids: number[] }>(`/api/questions/${id}/skip`, { method: "POST" }),
   questions: (status: "pending" | "answered" | "all" = "pending") =>
     request<Question[]>(`/api/questions?status=${status}`),
   answer: (id: number, answer: string) =>
