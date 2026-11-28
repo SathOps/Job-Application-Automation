@@ -15,10 +15,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app import tracker
-from app.mail.classify import Candidate, classify, company_from_mail, company_tokens, match, title_from_mail
+from app.mail.classify import (Candidate, classify, company_from_mail, company_tokens, is_ai_interview, match,
+                                title_from_mail)
 from app.mail.imap import GmailReader, Mail, gmail_settings
 from app.models import AppSetting, AppStatus, Application, ApplicationEvent, EmailRecord, Job, JobStatus, SubmitMode, utcnow
 from app.sources import strip_css
+from app.mail.markread import MARK_READ_KINDS, mark_read
 from app.notify import deliver, notify
 from app.profile import Profile
 
@@ -35,7 +37,8 @@ BEFORE_SUBMIT = (AppStatus.QUEUED, AppStatus.READY_TO_SUBMIT, AppStatus.NEEDS_IN
 # kind -> statuses it may move an application out of
 MOVES = {
     "received": (BEFORE_SUBMIT, AppStatus.SUBMITTED),
-    "assessment": (BEFORE_SUBMIT + (AppStatus.SUBMITTED, AppStatus.REJECTED), AppStatus.INTERVIEW),
+    # a test or AI interview is a task for you, not an interview: the application stays at Submitted
+    "assessment": (BEFORE_SUBMIT, AppStatus.SUBMITTED),
     "interview": (BEFORE_SUBMIT + (AppStatus.SUBMITTED, AppStatus.REJECTED), AppStatus.INTERVIEW),
     "rejected": (BEFORE_SUBMIT + (AppStatus.SUBMITTED, AppStatus.INTERVIEW), AppStatus.REJECTED),
     "offer": (BEFORE_SUBMIT + (AppStatus.SUBMITTED, AppStatus.INTERVIEW), AppStatus.OFFER),
@@ -58,6 +61,13 @@ def apply_email(session: Session, rec: EmailRecord, app: Application) -> bool:
         return False
     allowed_from, to = move
     msg = f"{LABEL[rec.kind]} email: “{(rec.subject or '')[:120]}”"
+    if rec.kind == "assessment":
+        if app.status in allowed_from:
+            tracker.set_status(session, app, to, f"{msg} (submitted, seen from your inbox)", at=rec.received_at,
+                               force=True)
+            return True
+        tracker.add_note(session, app, f"⏰ {msg}: do it before the deadline")
+        return False
     if app.status == to and to == AppStatus.INTERVIEW:
         tracker.add_note(session, app, f"Another {LABEL[rec.kind].lower()} email: “{(rec.subject or '')[:120]}”")
         return False
@@ -168,8 +178,11 @@ def process(session: Session, mails: list[Mail], profile: Profile, later: list |
         recent = m.received_at is None or m.received_at >= utcnow() - NOTIFY_WITHIN
         if recent and kind in ("interview", "assessment", "offer", "rejected"):
             who = app.job.company if app else (m.sender.split("<")[0].strip() or m.sender_domain)
-            title = {"offer": f"🎉 Offer from {who}", "interview": f"Interview invite from {who}",
-                     "assessment": f"Assessment from {who}", "rejected": f"Update from {who}"}[kind]
+            task = "AI interview" if kind == "assessment" and is_ai_interview(m) else "Assessment"
+            offer = f"🎉 Offer from {who}" if app else f"Possible offer from {who}: check it, it isn't linked to an application"
+            title = {"offer": offer, "interview": f"Interview invite from {who}",
+                     "assessment": f"⏰ Urgent: {task} from {who}, do it before the deadline",
+                     "rejected": f"Update from {who}"}[kind]
             body = m.subject + ("" if app else " (not matched to an application yet: link it on the Inbox page)")
             if notify(session, channels, f"email:{m.message_id}"[:200], title, body, email=kind != "rejected",
                       later=later):
@@ -216,6 +229,13 @@ def check_inbox(session: Session, profile: Profile, *, days: int = 30, reader: G
     _save(session, "mail_last_result", json.dumps(stats))
     session.commit()
     deliver(session, pending)  # Mac notifications / emails go out after the database is free again
+    receipts = [m.message_id for m in mails if session.scalar(select(EmailRecord.id).where(
+        EmailRecord.message_id == m.message_id, EmailRecord.kind.in_(MARK_READ_KINDS)))]
+    if receipts:
+        try:  # "thanks for applying" receipts: marked read so your inbox shows only what needs you
+            stats["marked_read"] = mark_read(reader.address, reader.password, receipts, imap_factory=reader.imap_factory)
+        except Exception as exc:  # noqa: BLE001 - never let this break the inbox check
+            stats["marked_read_error"] = str(exc)[:200]
     return stats
 
 

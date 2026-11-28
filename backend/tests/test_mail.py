@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta
 from email.message import EmailMessage
 
@@ -234,7 +235,7 @@ def sync_title():
 
 
 def test_same_email_twice_is_a_duplicate(session, profile, sent):
-    a = mail("Your internship application has been shortlisted", "Congratulations on progressing to the next stage",
+    a = mail("Your internship application has been shortlisted", "Congratulations on progressing to the next stage. We'd like to invite you to an interview.",
              sender="Sapphire IQ <admin@sapphireiq.in>", mid="<a@x>", when=utcnow() - timedelta(hours=9))
     b = mail(a.subject, a.body, sender=a.sender, mid="<b@x>", when=utcnow())
     sync.process(session, [a, b], profile)
@@ -366,9 +367,9 @@ def test_check_inbox_end_to_end(session, profile, sent):
     today = format_datetime(datetime.now(timezone.utc))  # emails from before the application are ignored
     fake = FakeImap({b"1": _raw("Acme coding challenge", "Please complete the HackerRank test.", "<c@x>", today)})
     stats = sync.check_inbox(session, profile, reader=GmailReader("me", "pw", imap_factory=lambda: fake))
-    assert stats["updated"] == 1 and app.status == AppStatus.INTERVIEW
+    assert app.status == AppStatus.SUBMITTED  # a test is a task for you, not an interview
     events = session.scalars(select(ApplicationEvent).where(ApplicationEvent.application_id == app.id)).all()
-    assert any("Assessment" in (e.message or "") for e in events)
+    assert any("Assessment" in (e.message or "") and "deadline" in (e.message or "") for e in events)
 
 
 def test_mail_module_never_writes_to_the_inbox():
@@ -430,8 +431,112 @@ def test_sender_you_dismissed_before_is_dismissed_again(session, profile, sent):
     session.add(EmailRecord(message_id="<old>", received_at=utcnow() - timedelta(days=60), sender=sender,
                             subject="Orientation session", kind="interview", snippet="", ignored=True))
     session.flush()
-    stats = sync.process(session, [mail("Your internship application has been shortlisted", "next stage", sender=sender)],
+    stats = sync.process(session, [mail("Your internship application has been shortlisted",
+                                               "next stage: invitation to an interview", sender=sender)],
                          profile)
     rec = session.scalar(select(EmailRecord).where(EmailRecord.message_id != "<old>"))
     assert rec.ignored and rec.match_note == sync.DISMISSED_NOTE and rec.application_id is None
     assert stats["added"] == 0 and sent == []
+
+
+ISHALA = "Internshala <student@internshala.com>"
+
+
+@pytest.mark.parametrize(("subject", "body", "sender", "kind"), [
+    ("Interview Invite from Innoknowvex for Artificial Intelligence (AI) Internship",
+     "Record a 10 min interview before the deadline.", ISHALA, "assessment"),
+    ("Deadline Approaching! Interview Invite from Innoknowvex", "Complete your 10-minute video interview.", ISHALA,
+     "assessment"),
+    ("Interview Invite from Acme", "Join the interview on Google Meet at 4 PM.", ISHALA, "interview"),
+    ("Next steps for your application", "Please complete a 15-minute AI interview within 3 days.",
+     "Acme Recruiting <jobs@acme.com>", "assessment"),
+    ("Shortlisted for Generative AI Mentor Internship | Book Your Interview Slot",
+     "Thank you for applying. Book your interview slot here.", "Examate <team@examate.in>", "interview"),
+    ("Application to ShortLoop successfully submitted",
+     "If the team is interested they will reach out to set up an interview.", "Wellfound <team@hi.wellfound.com>",
+     "received"),
+])
+def test_ai_interviews_are_assessments(subject, body, sender, kind):
+    assert classify(mail(subject, body, sender=sender)) == kind
+
+
+@pytest.mark.parametrize(("subject", "body", "kind"), [
+    ("Your application at Acme", "Thanks for applying! If there's a fit, we'll reach out to schedule an interview.", "received"),
+    ("Update from Acme", "Your application was received. We'd like to invite you to an interview next week.", "interview"),
+    ("Next steps at Acme", "We'd like to set up an interview with our team.", "interview"),
+])
+def test_interview_mentioned_only_in_passing(subject, body, kind):
+    assert classify(mail(subject, body)) == kind
+
+
+def test_pay_to_register_shortlists_are_not_interviews():
+    m = mail("Alex Rao - Your internship application has been shortlisted",
+             "Congratulations! To confirm, pay the registration fee of Rs. 1499 and register to reserve your seat.",
+             sender="Sapphire IQ <admin@sapphireiq.in>")
+    assert classify(m) == "other"
+
+
+def test_shortlisted_without_an_interview_is_a_status_update():
+    m = mail("Alex Rao - Your internship application has been shortlisted",
+             "Complete your registration here: https://example.com/register", sender="Sapphire IQ <admin@sapphireiq.in>")
+    assert classify(m) == "received"
+    assert classify(mail("You've been shortlisted!", "Book your interview slot: https://calendly.com/acme")) == "interview"
+
+
+# ----------------------------------------------------------------------------- marking receipts as read
+
+class MarkingImap(FakeImap):
+    """Like FakeImap, plus Message-ID search and STORE, recording every change asked of the mailbox."""
+
+    def __init__(self, messages):
+        super().__init__(messages)
+        self.stored = []
+
+    def uid(self, cmd, *args):
+        if cmd == "SEARCH" and args[:2] == ("HEADER", "Message-ID"):
+            want = args[2].strip('"')
+            hits = [u for u, raw in self.messages.items() if parse_message(raw).message_id == want]
+            return "OK", [b" ".join(hits)]
+        if cmd == "STORE":
+            self.stored.append(args)
+            return "OK", [b""]
+        return super().uid(cmd, *args)
+
+
+def test_only_receipts_are_marked_read(session, profile, sent):
+    from datetime import timezone
+    from email.utils import format_datetime
+    now = format_datetime(datetime.now(timezone.utc))
+    fake = MarkingImap({b"1": _raw("Thank you for applying to Acme", "We received your application.", "<r@x>", now),
+                        b"2": _raw("Interview invite", "We'd like to invite you to an interview.", "<i@x>", now)})
+    stats = sync.check_inbox(session, profile, reader=GmailReader("me", "pw", imap_factory=lambda: fake))
+    assert stats["marked_read"] == 1
+    assert fake.stored == [(b"1", "+FLAGS", r"(\Seen)")]  # the receipt only; the interview stays unread
+
+
+def test_mark_read_can_only_add_the_read_flag():
+    from pathlib import Path
+
+    from app.mail.markread import mark_read
+    src = re.sub(r'""".*?"""', "", (Path(sync.__file__).parent / "markread.py").read_text(), flags=re.S)
+    for forbidden in ("EXPUNGE", "MOVE", "COPY", "-FLAGS", "Deleted", "X-GM-LABELS", "APPEND", ".store(", "Flagged"):
+        assert forbidden not in src
+    assert src.count('"STORE"') == 1 and r'"+FLAGS", r"(\Seen)"' in src
+    fake = MarkingImap({b"7": _raw("Thanks for applying", "x", "<a@x>")})
+    assert mark_read("me", "pw", ["<a@x>", 'bad" id', "<missing@x>"], imap_factory=lambda: fake) == 1
+    assert fake.stored == [(b"7", "+FLAGS", r"(\Seen)")]
+
+
+@pytest.mark.parametrize(("subject", "body", "sender", "kind"), [
+    ("Your CV was downloaded", "Congratulations! A recruiter selected your profile. Explore the job offer here.",
+     "foundit <opportunities@foundit.in>", "other"),
+    ("Alex Rao Kumar, explore new opportunities based on your profile", "Congratulations, you've been selected "
+     "for exclusive offers", "Monster <jobmessenger@monsterindia.com>", "other"),
+    ("Application for Junior AI Engineer received, Thank you!", "We will review it.", "Acme <no-reply@acme.com>",
+     "received"),
+    ("Update on your application", "We're pleased to offer you the AI Engineer Intern role.", "Acme <hr@acme.com>",
+     "offer"),
+    ("Offer letter - AI Engineer Intern", "Please find attached.", "Acme <hr@acme.com>", "offer"),
+])
+def test_offers_need_an_application_subject(subject, body, sender, kind):
+    assert classify(mail(subject, body, sender=sender)) == kind

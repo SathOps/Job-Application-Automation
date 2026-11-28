@@ -37,11 +37,42 @@ INTERVIEW = _rx(r"\binterview", r"schedule (a|your|the) (call|chat|conversation|
                 r"share your availability", r"your availability for")
 RECEIVED = _rx(r"thank(s| you) for (applying|your application|your interest in)", r"application (has been |was )?(received|submitted|sent)",
                r"we('ve| have) received your application", r"received your application", r"your application (to|for) .{0,80} (has been|was) (received|sent|submitted)",
-               r"application was sent to", r"successfully applied", r"applied successfully")
+               r"application was sent to", r"successfully applied", r"applied successfully",
+               r"application (to|for) .{1,80}?(was |has been |is )?(successfully )?(submitted|sent|received)\b")
+# "You're shortlisted, now pay to register": pay-to-join schemes, never a real interview or offer
+PAY_TO_PROCEED = _rx(r"(registration|enrol?ment|processing|training|onboarding|security|confirmation|program(me)?) "
+                     r"(fee|charges?|amount|cost)", r"pay (a |the |an )?(nominal |one[- ]time |small )?(fee|amount|charges?)",
+                     r"(fee|amount|charges?) of (rs\.?|inr|₹)\s?\d", r"(rs\.?|inr|₹)\s?[\d,]+.{0,60}\b(regist|enrol|confirm|seat)",
+                     r"\b(regist|enrol|confirm|book|reserve)\w* your seat")
+# an offer needs the subject to be about you and an application, so "Your CV was downloaded… congratulations"
+# notices from job boards can never become offers
+APP_CONTEXT = _rx(r"applica", r"\bapplied\b", r"candida", r"\boffer\b", r"congratulations", r"\bselect(ed|ion)\b",
+                  r"onboarding", r"joining", r"welcome (to|aboard)", r"internship", r"\bposition\b", r"\brole\b",
+                  r"next steps", r"\bupdate\b")
+# AI / recorded one-way interviews (Internshala's "10-min AI interview"): a timed task you do on your own,
+# so they're assessments (urgent, with a deadline), not interviews with a person
+AI_INTERVIEW = _rx(r"\bai[- ]?(powered |based |led |driven )?interview", r"(one[- ]way|asynchronous|async|recorded|self[- ]recorded) "
+                   r"(video )?interview", r"interview (bot|agent|assistant)\b", r"\d+\s*-?\s*min(ute)?s?\s+(ai |video |recorded )?interview")
+RECORDED = _rx(r"\brecord", r"\bvideo\b", r"\d+\s*-?\s*min(ute)?s?\b")
+LIVE = _rx(r"zoom\.us", r"meet\.google", r"google meet", r"teams\.microsoft", r"microsoft teams", r"calendly\.com",
+           r"in[- ]person", r"phone call", r"telephonic", r"book (a|your) (time|slot|interview slot)", r"interview slot",
+           r"share your availability")
 # an actual next step, not just "if you're selected for an interview we'll be in touch"
 INVITE = _rx(r"calendly\.com", r"book a (time|slot)", r"share your availability", r"your availability for",
              r"schedule (a|your|the) (call|chat|conversation|time|meeting|round|interview)", r"invite you (to|for) (an? )?interview",
              r"invitation (to|for) (an? )?interview")
+
+def is_ai_interview(mail: Mail, head: str | None = None) -> bool:
+    """A timed AI / recorded interview you take alone (Internshala's interview invites are these), not a live one."""
+    head = head if head is not None else f"{mail.subject}\n{mail.body[:6000]}"
+    if LIVE.search(head):
+        return False
+    if AI_INTERVIEW.search(head):
+        return True
+    sender = mail.sender.split("<")[-1].strip(" >").lower()
+    return (sender.endswith("internshala.com") and INTERVIEW.search(mail.subject) is not None
+            and RECORDED.search(head) is not None)
+
 
 def classify(mail: Mail) -> str:
     """offer | rejected | assessment | interview | received | other"""
@@ -52,12 +83,20 @@ def classify(mail: Mail) -> str:
     if NOT_ABOUT_YOU.search(mail.subject) or (NOT_ABOUT_YOU.search(head) and not (
             REJECTED.search(head) or INTERVIEW.search(mail.subject) or RECEIVED.search(mail.subject))):
         return "other"
-    if OFFER.search(head):
+    if PAY_TO_PROCEED.search(head) and not INVITE.search(head):
+        return "other"
+    if OFFER.search(mail.subject) or (OFFER.search(head) and APP_CONTEXT.search(mail.subject)):
         return "offer"
     if REJECTED.search(head):
         return "rejected"
+    if is_ai_interview(mail, head):
+        return "assessment"
     # the subject says what the email is for ("Interview invite from X" that mentions a test in the body = interview)
     if INTERVIEW.search(mail.subject):
+        # "Your application has been shortlisted" with no interview anywhere is a status update, not an invite
+        if re.search(r"shortlist|next round", mail.subject, re.I) and not (
+                re.search(r"\binterview", head, re.I) or INVITE.search(head)):
+            return "received"
         return "interview"
     if ASSESSMENT.search(mail.subject):
         return "assessment"
@@ -68,7 +107,9 @@ def classify(mail: Mail) -> str:
         return "received"
     if ASSESSMENT.search(head):
         return "assessment"
-    if INTERVIEW.search(head):
+    # an interview mentioned only in the body counts when it's an actual invite, not
+    # "if the team is interested they'll reach out to set up an interview"
+    if INTERVIEW.search(head) and (INVITE.search(head) or not RECEIVED.search(head)):
         return "interview"
     if RECEIVED.search(head):
         return "received"
