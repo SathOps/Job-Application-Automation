@@ -189,7 +189,7 @@ def test_extension_fills_a_form_end_to_end(client, browser):
     page.fill("#cf", "1450")
     learned = page.evaluate("(k) => window.__jobAppFill.readValues(k)",
                             [{"key": u["key"], "label": u["label"]} for u in res["unresolved"] if u["label"].startswith("Codeforces")])
-    assert learned == [{"label": "Codeforces Rating", "value": "1450"}]
+    assert [{k: v for k, v in x.items() if k != "key"} for x in learned] == [{"label": "Codeforces Rating", "value": "1450"}]
     page.close()
 
 
@@ -273,4 +273,161 @@ def test_extension_picks_from_the_right_dropdown(client, browser):
                         {"answers": answers, "unresolved": [], "fields": list(fields.values()), "resume": None})
     assert out["failed"] == 0
     assert page.evaluate("window.picked") == ["Hyderabad, Telangana, India", "Hyderabad, Telangana, India"]
+    page.close()
+
+
+# A skills multi-select whose open list has its own search box (seen on a campus hiring site): the search box is
+# never treated as a question, and several matching skills are picked.
+SKILLS_FORM = """<!doctype html><html><body style="margin:0;font:16px sans-serif">
+<label for="skills" style="position:absolute;top:10px;left:20px">Primary Skills *</label>
+<input id="skills" role="combobox" readonly style="position:absolute;top:40px;left:20px;width:300px">
+<div class="dropdown-menu" id="menu" style="position:absolute;top:70px;left:20px;width:300px;display:none">
+  <input class="search-input" placeholder="Type here">
+  <ul role="listbox">
+    <li role="option">(OOP) Object-Oriented Programming</li><li role="option">Python</li>
+    <li role="option">(RAG)</li><li role="option">Photoshop</li><li role="option">Machine Learning</li></ul>
+</div>
+<script>
+window.picked = [];
+skills.addEventListener("click", () => { menu.style.display = "block"; });
+menu.querySelectorAll("li").forEach((li) => li.addEventListener("click", () => {
+  window.picked.push(li.textContent); li.setAttribute("aria-selected", "true");
+  skills.value = window.picked.join(", "); }));
+</script></body></html>"""
+
+
+def test_skills_multiselect_and_its_search_box(client, browser):
+    page = browser.new_page()
+    page.set_content(SKILLS_FORM)
+    page.add_script_tag(content=(EXT / "page.js").read_text())
+    page.click("#skills")  # the list is open, so its search box is on screen
+    fields = page.evaluate("window.__jobAppFill.scan()")
+    assert [f["id"] for f in fields] == ["skills"]  # the search box isn't a question
+    answers = [{"key": fields[0]["key"], "kind": "combobox", "source": "profile",
+                "value": {"type": None, "want": ["Python", "Machine Learning", "RAG", "OOP"], "multi": True}}]
+    out = page.evaluate("(p) => window.__jobAppFill.fill(p)",
+                        {"answers": answers, "unresolved": [], "fields": fields, "resume": None})
+    assert out["failed"] == 0
+    assert page.evaluate("window.picked") == ["Python", "Machine Learning", "(RAG)", "(OOP) Object-Oriented Programming"]
+    assert page.evaluate("document.querySelector('.search-input').value") == ""
+    page.close()
+
+
+SCHOOL_FORM = """<!doctype html><html><body>
+<h3>Education Details</h3>
+<div class="block"><div class="box"><div class="field"><label for="ug">Year Of Passing</label>
+  <select id="ug"><option></option><option>2027</option></select></div></div></div>
+<div class="block"><div class="head"><span>Previous Education 1</span><button>× Remove</button></div>
+  <div class="box"><div class="field"><label for="t1">Education Type</label>
+    <select id="t1"><option></option><option>10th</option><option>12th/Diploma</option></select></div>
+  <div class="field"><label for="p1">Percentage</label><input id="p1"></div></div></div>
+<div class="block"><div class="head"><span>Previous Education 2</span><button>× Remove</button></div>
+  <div class="box"><div class="field"><label for="t2">Education Type</label>
+    <select id="t2"><option></option><option>10th</option><option selected>12th/Diploma</option></select></div>
+  <div class="field"><label for="p2">Percentage</label><input id="p2"></div></div></div>
+</body></html>"""
+
+
+def test_extension_reports_each_fields_block(client, browser):
+    page = browser.new_page()
+    page.set_content(SCHOOL_FORM)
+    page.add_script_tag(content=(EXT / "page.js").read_text())
+    got = {f["id"]: (f["section"], f["current"]) for f in page.evaluate("window.__jobAppFill.scan()")}
+    assert got["t1"] == ("Previous Education 1", "") and got["p1"][0] == "Previous Education 1"
+    assert got["t2"] == ("Previous Education 2", "12th/Diploma") and got["p2"][0] == "Previous Education 2"
+    assert got["ug"][0] == "Education Details"
+    page.close()
+
+
+# A dropdown whose options don't match the app's answer (Wellfound's proficiency list): the extension reports the
+# real options, the app chooses among them, and the second fill picks it. Its read-back shows the chosen text.
+PROFICIENCY_FORM = """<!doctype html><html><body style="margin:0;font:16px sans-serif">
+<label for="prof">What is your proficiency in PyTorch and Python?*</label>
+<div style="position:absolute;top:40px;left:20px;width:300px"><div id="shown"></div>
+<input id="prof" role="combobox" aria-controls="prof-list" style="width:300px"></div>
+<ul id="prof-list" role="listbox" style="position:absolute;top:70px;left:20px;width:300px;margin:0;display:none">
+  <li role="option">Never used them</li><li role="option">Used them in a course</li>
+  <li role="option">Built several projects with them</li></ul>
+<script>
+const list = document.getElementById("prof-list");
+prof.addEventListener("click", () => { list.style.display = "block"; });
+prof.addEventListener("blur", () => setTimeout(() => { list.style.display = "none"; }, 300));
+list.querySelectorAll("li").forEach((li) => li.addEventListener("mousedown", () => {}));
+list.querySelectorAll("li").forEach((li) => li.addEventListener("click", () => {
+  document.getElementById("shown").textContent = li.textContent; prof.value = ""; list.style.display = "none"; }));
+</script></body></html>"""
+
+
+def test_dropdown_second_look_chooses_from_the_real_options(client, browser):
+    page = browser.new_page()
+    page.set_content(PROFICIENCY_FORM)
+    page.add_script_tag(content=(EXT / "page.js").read_text())
+    fields = page.evaluate("window.__jobAppFill.scan()")
+    res = client.post("/api/assist/answers", json={"url": "https://wellfound.com/x", "fields": fields}).json()
+    first = page.evaluate("(p) => window.__jobAppFill.fill(p)",
+                          {"answers": res["answers"], "unresolved": res["unresolved"], "fields": fields, "resume": None})
+    key = fields[0]["key"]
+    assert first["seen"][key] == ["Never used them", "Used them in a course", "Built several projects with them"]
+    assert page.evaluate("document.getElementById('prof').value") == ""          # nothing half-typed left behind
+    # second look: with the real options, the app's answer can be matched, or the AI (absent here) asked
+    again = [{**fields[0], "options": first["seen"][key]}]
+    engine_pick = client.post("/api/assist/answers", json={"url": "https://wellfound.com/x", "fields": again}).json()
+    assert engine_pick["unresolved"] and not engine_pick["answers"]                # no AI in tests: left to you
+    answers = [{"key": key, "kind": "combobox", "source": "ai",
+                "value": {"type": None, "want": ["Built several projects with them"], "fallback": None}}]
+    out = page.evaluate("(p) => window.__jobAppFill.fill(p)", {"answers": answers, "unresolved": [], "fields": fields,
+                                                                "resume": None})
+    assert out["filled"] == 1
+    shown = page.evaluate("(k) => window.__jobAppFill.readValues(k)", [{"key": key, "label": "Proficiency"}])
+    assert shown[0]["value"] == "Built several projects with them"
+    page.close()
+
+
+# Wellfound's react-select: the input has no role (only aria-autocomplete), a click does nothing, the list opens on
+# mouse-down or the down arrow, and typing a word that isn't an option empties the list.
+REACT_SELECT_FORM = """<!doctype html><html><body style="margin:0;font:16px sans-serif">
+<label for="rs-input">What is your proficiency in PyTorch and Python?*</label>
+<div class="rs__control" id="control" style="position:absolute;top:40px;left:20px;width:300px">
+  <div class="rs__single-value" id="shown"></div>
+  <input id="rs-input" aria-autocomplete="list" autocomplete="off" style="width:300px"></div>
+<div id="menu" style="position:absolute;top:70px;left:20px;width:300px;display:none"></div>
+<script>
+const opts = ["Expert", "Intermediate", "Beginner"], menu = document.getElementById("menu"), input = document.getElementById("rs-input");
+window.opened = 0;
+function render() {
+  const q = input.value.toLowerCase();
+  menu.innerHTML = opts.filter((o) => o.toLowerCase().includes(q))
+    .map((o, i) => `<div class="rs__option" id="react-select-2-option-${i}">${o}</div>`).join("");
+  menu.querySelectorAll(".rs__option").forEach((d) => d.addEventListener("click", () => {
+    document.getElementById("shown").textContent = d.textContent; input.value = ""; menu.style.display = "none"; }));
+}
+const open = () => { window.opened++; render(); menu.style.display = "block"; };
+document.getElementById("control").addEventListener("mousedown", (e) => {
+  if (menu.style.display === "block" && e.target !== input) { menu.style.display = "none"; return; }
+  open(); });
+input.addEventListener("keydown", (e) => { if (e.key === "ArrowDown") open(); });
+input.addEventListener("input", () => { render(); menu.style.display = "block"; });
+input.addEventListener("blur", () => setTimeout(() => { menu.style.display = "none"; }, 300));
+</script></body></html>"""
+
+
+def test_react_select_dropdown_is_opened_and_answered(client, browser):
+    page = browser.new_page()
+    page.set_content(REACT_SELECT_FORM)
+    page.add_script_tag(content=(EXT / "page.js").read_text())
+    fields = page.evaluate("window.__jobAppFill.scan()")
+    assert fields[0]["kind"] == "combobox"
+    key = fields[0]["key"]
+    # the test profile has no skill levels, so the app has no answer yet: the extension still opens the list
+    # and reports its real options for the second look
+    first = page.evaluate("(p) => window.__jobAppFill.fill(p)",
+                          {"answers": [], "unresolved": [{"key": key}], "fields": fields, "resume": None})
+    assert first["seen"][key] == ["Expert", "Intermediate", "Beginner"]
+    answers = [{"key": key, "kind": "combobox", "source": "profile",
+                "value": {"type": None, "want": ["Advanced", "Proficient", "Expert"], "fallback": None}}]
+    out = page.evaluate("(p) => window.__jobAppFill.fill(p)", {"answers": answers, "unresolved": [], "fields": fields,
+                                                                "resume": None})
+    assert out["filled"] == 1 and page.inner_text("#shown") == "Expert"
+    shown = page.evaluate("(k) => window.__jobAppFill.readValues(k)", [{"key": key, "label": "Proficiency"}])
+    assert shown[0]["value"] == "Expert"
     page.close()

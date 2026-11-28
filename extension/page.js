@@ -51,6 +51,26 @@
     return null;
   }
 
+  // The heading of the block a field sits in ("Previous Education 2", "Class 12 details"), so repeated blocks with
+  // the same labels (Year Of Passing, Percentage) can be told apart. Only used to recognise the block, never filled.
+  function sectionOf(el) {
+    const controls = "input, select, textarea";
+    let node = el;
+    for (let depth = 0; node && depth < 10; depth++) {
+      let sib = node.previousElementSibling;
+      for (let n = 0; sib && n < 4; n++, sib = sib.previousElementSibling) {
+        if (depth < 2 || sib.matches("label") || sib.querySelector(controls)) continue;
+        const buttons = [...sib.querySelectorAll("button, a")].map(txt);
+        let t = txt(sib);
+        for (const b of buttons) t = t.replace(b, "");
+        t = t.replace(/\s+/g, " ").trim();
+        if (t && t.length <= 60) return t;
+      }
+      node = node.parentElement || node.getRootNode()?.host || null;
+    }
+    return "";
+  }
+
   function labelFor(el) {
     if (el.id) {
       const l = scope(el).querySelector(`label[for="${CSS.escape(el.id)}"]`) ||
@@ -126,8 +146,15 @@
     for (const el of deepAll(root, "input, textarea, select")) {
       const type = (el.type || el.tagName).toLowerCase();
       if (["hidden", "submit", "button", "image", "reset", "search", "password"].includes(type)) continue;
-      // search boxes inside dropdowns (e.g. the phone country picker), and "upload a resume to autofill" boxes
+      // search boxes inside dropdowns (e.g. the phone country picker, a skills picker's filter box): they belong to
+      // the dropdown, not a question, so nothing is ever typed into them on their own
       if (/^search\b/i.test(el.getAttribute("aria-label") || el.placeholder || "")) continue;
+      if (el.getAttribute("role") !== "combobox" && (
+          /\bsearch|type to (search|filter)|^filter\b/i.test(`${el.getAttribute("aria-label") || ""} ${el.placeholder || ""}`) ||
+          /search/i.test(typeof el.className === "string" ? el.className : "") ||
+          el.closest('[role="listbox"], [role="menu"], [class*="dropdown-menu" i], [class*="select-menu" i], ' +
+                     '[class*="menu-list" i], [class*="multiselect__content" i], [class*="search-box" i], ' +
+                     '[class*="searchbox" i], [class*="select-search" i]'))) continue;
       if (hosts(el).some((h) => /apply-with-resume|autofill/i.test(h.getAttribute("data-test") || ""))) continue;
       if (el.id && (el.id.startsWith("iti-") || el.id.startsWith("g-recaptcha"))) continue;
       if (el.name && /recaptcha|captcha|csrf|token/i.test(el.name)) continue;
@@ -143,7 +170,10 @@
       if (type === "file" && /choose a file|drop/i.test(label)) {
         label = /cover/i.test(hosts(el).map((h) => h.getAttribute("data-test") || "").join(" ")) ? "Cover letter" : "Resume";
       }
-      const combo = el.getAttribute("role") === "combobox" || hostAttr(el, "ariarole") === "combobox";
+      // typeahead boxes (Wellfound's location, city / school pickers) are dropdowns too: type, then pick a suggestion
+      const combo = el.getAttribute("role") === "combobox" || hostAttr(el, "ariarole") === "combobox" ||
+        (el.tagName === "INPUT" && (/^(list|both)$/i.test(el.getAttribute("aria-autocomplete") || "") ||
+          el.getAttribute("aria-haspopup") === "listbox" || /^react-select-/.test(el.id || "")));
       out.push({
         key: mark(el), label, name: el.name || null, id: el.id || null,
         kind: combo ? "combobox" : el.tagName === "SELECT" ? "select"
@@ -152,6 +182,9 @@
         options: el.tagName === "SELECT"
           ? [...el.options].map((o) => o.text.trim()).filter((t) => t && !/^(select|choose|please select|--)/i.test(t)) : [],
         maxlength: el.maxLength > 0 ? el.maxLength : null,
+        section: sectionOf(el),
+        current: el.tagName === "SELECT" ? (el.selectedIndex > 0 ? el.options[el.selectedIndex].text.trim() : "")
+          : type === "file" ? "" : (el.value || "").slice(0, 80),
         filled: type === "file" ? !!el.files?.length
           : el.tagName === "SELECT" ? el.selectedIndex > 0
           : !!(el.value && el.value.trim()),
@@ -166,6 +199,7 @@
         kind: single ? "checkbox" : first.type === "radio" ? "radio" : "checkbox_group",
         required: els.some((e) => isRequired(e, label)),
         options: single ? [] : els.map(optionLabel), option_keys: els.map(mark), maxlength: null,
+        section: sectionOf(first), current: els.filter((e) => e.checked).map(optionLabel).join("; "),
         filled: els.some((e) => e.checked),
       });
     }
@@ -236,9 +270,20 @@
     return null;
   }
 
-  async function fillCombobox(el, v) {
+  // Open a dropdown's list the way a person does. React-select (Wellfound) ignores a plain click: it opens on
+  // mouse-down on its control, or the down-arrow key. Never Enter.
+  function openList(el) {
     el.focus();
     el.click();
+    // once, on the box itself: it bubbles to the control (a second one on the control would close the list again)
+    el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, composed: true, button: 0 }));
+  }
+  function nudgeList(el) {
+    el.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", keyCode: 40, bubbles: true, composed: true }));
+  }
+
+  async function fillCombobox(el, v) {
+    openList(el);
     if (v.type) setNative(el, v.type, false);
     let typed = v.type ? norm(v.type) : "";
     const wants = (v.want || []).map(norm).filter(Boolean);
@@ -248,6 +293,7 @@
       // after typing, wait for results that match what was typed (search lists load a moment later)
       if (typed) opts = opts.filter((o) => norm(txt(o)).includes(typed.split(" ")[0]));
       if (!opts.length) {
+        if (!typed && i === 1) nudgeList(el);  // a list that opens on the down-arrow key
         // some dropdowns (SmartRecruiters, Workday) only list options once you type: type the first wanted answer
         if (!typed && i >= 3 && wants.length) {
           const first = String(v.want[0]).split(/[ (/,]/)[0];
@@ -260,12 +306,45 @@
       if (!pick && v.type) pick = opts.find((o) => norm(txt(o)).startsWith(typed)) || opts[0];
       if (pick) {
         pick.click();
+        if (v.multi) return await pickMore(el, wants, [txt(pick)]);
         return txt(pick);
       }
       break;
     }
+    if (typed) setNative(el, "", false);  // don't leave a half-typed search behind
     el.blur();  // close a list with no usable answer, so it can't cover the next question
     return null;
+  }
+
+  // What a dropdown actually offers, so the app can choose among the real options (a second look).
+  async function peekOptions(el) {
+    openList(el);
+    let texts = [];
+    for (let i = 0; i < 6 && !texts.length; i++) {
+      await sleep(250);
+      if (i === 1 && !optionsFor(el).length) nudgeList(el);
+      texts = [...new Set(optionsFor(el).map((o) => txt(o)).filter((t) => t && t.length <= 150))].slice(0, 60);
+    }
+    el.blur();
+    return texts;
+  }
+
+  // Multi-select lists (skills): keep choosing listed options that match, best first, up to 6 in all.
+  async function pickMore(el, wants, picked) {
+    const done = new Set(picked.map(norm));
+    for (const w of wants) {
+      if (done.size >= 6) break;
+      await sleep(200);
+      let opts = optionsFor(el);
+      if (!opts.length) { el.click(); await sleep(250); opts = optionsFor(el); }  // some lists close after each pick
+      opts = opts.filter((o) => !done.has(norm(txt(o))) && o.getAttribute("aria-selected") !== "true");
+      const pick = bestOption(opts, [w]);
+      if (!pick) continue;
+      done.add(norm(txt(pick)));
+      pick.click();
+    }
+    el.blur();
+    return [...done].join(", ");
   }
 
   // A plain text box that turns out to be a search-as-you-type field (city, company, school):
@@ -336,6 +415,13 @@
         failed.push(a.key);
       }
     }
+    // dropdowns with no usable answer: report the options they really have, so the app can choose and fill again
+    const seen = {};
+    for (const k of [...failed, ...(unresolved || []).map((u) => u.key)]) {
+      const el = byKey(k);
+      if (!el || (byField[k] || {}).kind !== "combobox" || (byField[k] || {}).filled || seen[k]) continue;
+      try { const t = await peekOptions(el); if (t.length) seen[k] = t; } catch (e) { /* leave it to you */ }
+    }
     for (const u of [...(unresolved || []), ...failed.map((k) => ({ key: k }))]) {
       const el = byKey(u.key);
       if (el && !(byField[u.key] || {}).filled) {
@@ -343,7 +429,21 @@
         el.title = "Needs you: the app has no saved answer for this yet";
       }
     }
-    return { filled, kept, failed: failed.length };
+    return { filled, kept, failed: failed.length, failedKeys: failed, seen };
+  }
+
+  const isCombo = (el) => el.getAttribute("role") === "combobox" || hostAttr(el, "ariarole") === "combobox" ||
+    /^(list|both)$/i.test(el.getAttribute("aria-autocomplete") || "");
+
+  // The choice a custom dropdown shows (React-style selects clear their input and draw the choice next to it)
+  function shownChoice(el) {
+    let box = el.parentElement;
+    for (let i = 0; i < 4 && box; i++, box = box.parentElement) {
+      if (box.querySelector("label, h1, h2, h3, h4, legend") || box.querySelectorAll("input, select, textarea").length > 1) break;
+      const t = txt(box);
+      if (t && t.length <= 150) return t;
+    }
+    return "";
   }
 
   function readValues(keys) {
@@ -358,9 +458,9 @@
       } else if (el.tagName === "SELECT") {
         value = el.selectedIndex > 0 ? el.options[el.selectedIndex].text.trim() : "";
       } else if (el.type !== "file") {
-        value = (el.value || "").trim();
+        value = (el.value || "").trim() || (isCombo(el) ? shownChoice(el) : "");
       }
-      return value ? { label: k.label, value } : null;
+      return value ? { key: k.key, label: k.label, value } : null;
     }).filter(Boolean);
   }
 

@@ -2,7 +2,21 @@
 const API = "http://127.0.0.1:8000/api/assist";
 const $ = (id) => document.getElementById(id);
 let tab = null;
-let state = { applicationId: null, unresolved: [], next: null };
+let state = { applicationId: null, unresolved: [], next: null, filled: [], after: {} };
+
+// Read what each field shows now, frame by frame: [{key: "frame|key", label, value}]
+async function readBack(items) {
+  const byFrame = {};
+  for (const u of items) (byFrame[u.key.split("|")[0]] ||= []).push({ key: u.key.slice(u.key.indexOf("|") + 1), label: u.label });
+  const got = [];
+  for (const [frameId, keys] of Object.entries(byFrame)) {
+    const out = await chrome.scripting.executeScript({
+      target: { tabId: tab.id, frameIds: [Number(frameId)] }, func: (k) => window.__jobAppFill.readValues(k), args: [keys],
+    }).catch(() => []);
+    if (out[0] && out[0].result) got.push(...out[0].result.map((r) => ({ ...r, key: `${frameId}|${r.key}` })));
+  }
+  return got;
+}
 
 async function api(path, body) {
   const r = await fetch(API + path, body === undefined ? {} : {
@@ -95,8 +109,9 @@ $("fill").addEventListener("click", async () => {
     setText("result", `Getting answers for ${fields.length} fields…`);
     const res = await api("/answers", {
       url: tab.url, page_title: tab.title || "", page_text: (texts[0] && texts[0].result) || "",
-      fields: fields.map(({ key, label, kind, required, id, name, options, maxlength }) =>
-        ({ key, label, kind, required, id, name, options: options || [], maxlength })),
+      fields: fields.map(({ key, label, kind, required, id, name, options, maxlength, section, current }) =>
+        ({ key, label, kind, required, id, name, options: options || [], maxlength, section: section || "",
+           current: current || "" })),
     });
     state.applicationId = res.application_id || state.applicationId;
     state.unresolved = res.unresolved;
@@ -118,14 +133,47 @@ $("fill").addEventListener("click", async () => {
     for (const a of res.answers) perFrame[a.key.split("|")[0]]?.answers.push({ ...a, key: strip(a.key) });
     for (const u of res.unresolved) perFrame[u.key.split("|")[0]]?.unresolved.push({ ...u, key: strip(u.key) });
     let filled = 0, kept = 0;
-    for (const [frameId, payload] of Object.entries(perFrame)) {
-      const out = await chrome.scripting.executeScript({
-        target: { tabId: tab.id, frameIds: [Number(frameId)] },
-        func: (p) => window.__jobAppFill.fill(p), args: [{ ...payload, resume }],
+    const seen = {};
+    const runFill = async (frames) => {
+      for (const [frameId, payload] of Object.entries(frames)) {
+        const out = await chrome.scripting.executeScript({
+          target: { tabId: tab.id, frameIds: [Number(frameId)] },
+          func: (p) => window.__jobAppFill.fill(p), args: [{ ...payload, resume }],
+        });
+        const r = out[0] && out[0].result;
+        if (r) {
+          filled += r.filled; kept += r.kept;
+          for (const [k, opts] of Object.entries(r.seen || {})) seen[`${frameId}|${k}`] = opts;
+        }
+      }
+    };
+    await runFill(perFrame);
+    // Second look: dropdowns whose options didn't match (or had no answer) are sent back with their real options,
+    // so the app can choose one (your saved answers and profile first, then the AI) and fill them.
+    const again = fields.filter((f) => seen[f.key]);
+    if (again.length) {
+      setText("result", `Choosing from the options of ${again.length} dropdown${again.length === 1 ? "" : "s"}…`);
+      const res2 = await api("/answers", {
+        url: tab.url, page_title: tab.title || "", page_text: (texts[0] && texts[0].result) || "",
+        fields: again.map(({ key, label, required, id, name, maxlength, section }) =>
+          ({ key, label, kind: "combobox", required, id, name, options: seen[key], maxlength, section: section || "" })),
       });
-      const r = out[0] && out[0].result;
-      if (r) { filled += r.filled; kept += r.kept; }
+      const frames2 = {};
+      for (const f of again) (frames2[f.key.split("|")[0]] ||= { answers: [], unresolved: [], fields: [] }).fields.push({ ...f, key: strip(f.key) });
+      for (const a of res2.answers) frames2[a.key.split("|")[0]]?.answers.push({ ...a, key: strip(a.key) });
+      for (const u of res2.unresolved) frames2[u.key.split("|")[0]]?.unresolved.push({ ...u, key: strip(u.key) });
+      for (const k of Object.keys(seen)) delete seen[k];
+      await runFill(frames2);
+      const done = new Set(res2.answers.map((a) => a.key));
+      res.unresolved = res.unresolved.filter((u) => !done.has(u.key));
+      res.answers.push(...res2.answers);
+      state.unresolved = res.unresolved;
     }
+    // What the app put in each field, so changes you make before submitting can be learned
+    const labelOf = Object.fromEntries(fields.map((f) => [f.key, f.label]));
+    state.filled = res.answers.filter((a) => a.kind !== "file")
+      .map((a) => ({ key: a.key, label: labelOf[a.key] || "", source: a.source, kind: a.kind }));
+    state.after = Object.fromEntries((await readBack(state.filled)).map((r) => [r.key, r.value]));
     const need = res.unresolved.filter((u) => u.required).length;
     const ai = res.answers.filter((a) => a.source === "ai").length;
     setText("result",
@@ -143,21 +191,20 @@ $("fill").addEventListener("click", async () => {
 $("submitted").addEventListener("click", async () => {
   $("submitted").disabled = true;
   try {
-    if (state.unresolved.length) {
-      const byFrame = {};
-      for (const u of state.unresolved) (byFrame[u.key.split("|")[0]] ||= []).push({ key: u.key.slice(u.key.indexOf("|") + 1), label: u.label });
-      const learned = [];
-      for (const [frameId, keys] of Object.entries(byFrame)) {
-        const out = await chrome.scripting.executeScript({
-          target: { tabId: tab.id, frameIds: [Number(frameId)] }, func: (k) => window.__jobAppFill.readValues(k), args: [keys],
-        }).catch(() => []);
-        if (out[0] && out[0].result) learned.push(...out[0].result);
-      }
-      if (learned.length) await api("/learn", { application_id: state.applicationId, answers: learned });
+    // Learn: your answers to the yellow questions, and any answer the app filled that you changed
+    const learned = (await readBack(state.unresolved)).map(({ label, value }) => ({ label, value }));
+    const now = await readBack(state.filled);
+    const meta = Object.fromEntries(state.filled.map((f) => [f.key, f]));
+    for (const r of now) {
+      const m = meta[r.key];
+      if (!m || (state.after[r.key] || "") === r.value) continue;
+      if (m.source === "ai" && m.kind === "textarea") continue;  // essays are written per company, not reused
+      learned.push({ label: r.label, value: r.value });
     }
+    if (learned.length) await api("/learn", { application_id: state.applicationId, answers: learned });
     await api("/submitted", { application_id: state.applicationId, url: tab.url, page_title: tab.title });
-    setText("result", "Marked as submitted. Your answers to new questions were saved.", "ok");
-    state.unresolved = [];
+    setText("result", `Marked as submitted.${learned.length ? ` Learned ${learned.length} answer${learned.length === 1 ? "" : "s"} for next time.` : ""}`, "ok");
+    state.unresolved = []; state.filled = []; state.after = {};
     await loadNext();
   } catch (e) {
     setText("result", `Couldn't record it: ${e.message || e}`, "bad");

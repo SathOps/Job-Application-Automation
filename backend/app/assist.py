@@ -192,6 +192,8 @@ class FieldIn(BaseModel):
     name: str | None = None
     options: list[str] = []
     maxlength: int | None = None
+    section: str = PField("", max_length=200)   # heading of the block the field is in ("Previous Education 2")
+    current: str = PField("", max_length=200)   # what it shows now (e.g. "10th" picked in Education Type)
 
 
 class AnswersIn(BaseModel):
@@ -251,11 +253,13 @@ def answers(body: AnswersIn, request: Request, session: Session = Depends(get_se
     engine = AnswerEngine(profile, raw, session, ctx, _writer(request, raw, session))
     resume = _resume_for(profile, raw, job, body.page_title)
     out, unresolved = [], []
-    engine.see([Field(key=x.key, label=x.label, kind=x.kind) for x in body.fields])
+    engine.see([Field(key=x.key, label=x.label, kind=x.kind, section=x.section, value=x.current) for x in body.fields])
     for fin in body.fields:
         f = Field(key=fin.key, label=fin.label, kind=fin.kind, required=fin.required, id=fin.id, name=fin.name,
-                  options=fin.options, maxlength=fin.maxlength)
+                  options=fin.options, maxlength=fin.maxlength, section=fin.section, value=fin.current)
         ans = engine.answer(f)
+        if ans is None and f.options and f.kind in ("select", "radio", "combobox", "checkbox_group"):
+            ans = engine.ai_choose(f)  # a list nothing you saved or your profile covers: the AI picks what's true
         if ans is None:
             if f.required or f.kind in ("text", "textarea", "select", "radio", "combobox", "checkbox_group"):
                 unresolved.append({"key": f.key, "label": f.clean_label, "required": f.required})
@@ -271,6 +275,9 @@ def answers(body: AnswersIn, request: Request, session: Session = Depends(get_se
             continue
         if f.kind in ("select", "radio") and f.options:
             pick = choose_option(f.options, value)
+            if pick is None and ans.source != "ai":  # the profile's answer isn't among these options
+                alt = engine.ai_choose(f)
+                pick, ans = (choose_option(f.options, alt.value), alt) if alt else (None, ans)
             if pick is None:
                 unresolved.append({"key": f.key, "label": f.clean_label, "required": f.required})
                 continue
@@ -282,10 +289,25 @@ def answers(body: AnswersIn, request: Request, session: Session = Depends(get_se
                 unresolved.append({"key": f.key, "label": f.clean_label, "required": f.required})
                 continue
             value = picks
+        elif f.kind == "combobox" and f.options:
+            # second look: the extension sent the dropdown's real options, so choose among them here
+            multi = isinstance(value, dict) and bool(value.get("multi"))
+            wants = (value.get("want") or [value.get("type")]) if isinstance(value, dict) else \
+                value if isinstance(value, list) else [value]
+            picks = list(dict.fromkeys(p for p in ((choose_option(f.options, w) for w in wants) if multi
+                                                   else [choose_option(f.options, wants)]) if p))
+            if not picks and ans.source != "ai":
+                alt = engine.ai_choose(f)
+                if alt:
+                    ans, picks = alt, [p for p in (alt.value if isinstance(alt.value, list) else [alt.value]) if p]
+            if not picks:
+                unresolved.append({"key": f.key, "label": f.clean_label, "required": f.required})
+                continue
+            value = {"type": None, "want": picks, "fallback": None, "multi": multi}
         elif f.kind == "combobox":
             if isinstance(value, dict):
                 value = {"type": value.get("type"), "want": value.get("want") or [value.get("type")],
-                         "fallback": value.get("fallback")}
+                         "fallback": value.get("fallback"), "multi": bool(value.get("multi"))}
             else:
                 value = {"type": None, "want": value if isinstance(value, list) else [value], "fallback": None}
         elif isinstance(value, list):

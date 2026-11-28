@@ -102,3 +102,179 @@ def test_diversity_answers(engine):
     assert choose_option(us, ask(engine, "Race / Ethnicity")) == "Asian"  # no options known: the list still lands on Asian
     assert choose_option(["Gay", "Heterosexual", "Bisexual"], ask(engine, "What is your sexual orientation?", "select")) \
         == "Heterosexual"
+
+
+def test_campus_style_education_section(engine):
+    from app.apply.fill import choose_option
+    sel = lambda label, opts, kind="select": choose_option(opts, ask(engine, label, kind))  # noqa: E731
+    assert sel("Education Type", ["Diploma", "Under Graduate", "Post Graduate"]) == "Under Graduate"
+    assert sel("Degree", ["B.E.(Bachelor of Engineering)", "B.Tech.(Bachelor of Technology)", "B.Sc"]) == \
+        "B.Tech.(Bachelor of Technology)"
+    assert sel("Percentage/CGPA", ["Percentage", "CGPA"], "radio") == "CGPA"
+    assert ask(engine, "CGPA Out Of", "text") == "10"
+    assert ask(engine, "CGPA", "text").startswith(str(engine.edu["cgpa"]))
+    engine.edu["end"] = "2027-05"
+    assert sel("Year Of Passing", ["2025", "2026", "2027", "2028"]) == "2027"
+
+
+def test_campus_extras(engine):
+    assert ask(engine, "Standing Backlog")[0] == "0"
+    assert ask(engine, "Number of active backlogs", "number") == "0"
+    assert ask(engine, "Is your graduation Full-Time or Part-Time mode?")[0] == "Full-Time"
+    assert "Machine Learning Engineer" in ask(engine, "Interested Roles")
+    skills = ask(engine, "Primary Skills")
+    assert skills["multi"] and skills["want"][0] == "Python"
+    assert ask(engine, "Primary Skills", "text").startswith("Python, Machine Learning")
+
+
+def test_offer_in_hand_and_cgpa_with_its_own_scale_box(engine):
+    assert ask(engine, "Do you currently hold any offer in hand?") == "No"
+    assert ask(engine, "CGPA", "text") == "8.0/10"
+    engine.see([Field(key="a", label="CGPA", kind="text"), Field(key="b", label="CGPA Out Of", kind="text")])
+    assert ask(engine, "CGPA", "text") == "8.0"
+    assert ask(engine, "CGPA Out Of", "text") == "10"
+
+
+
+@pytest.mark.parametrize("label", ["GPA (out of 4.0)", "GPA out of 4", "Cumulative GPA on a 4.0 scale", "GPA/4",
+                                   "Undergraduate GPA (4-point scale)", "CGPA (Max 4.0)"])
+def test_gpa_on_a_four_point_scale_is_converted(engine, label):
+    assert ask(engine, label, "text") == "3.20"  # the fixture's 8.0/10 on a 4.0 scale
+
+
+def test_a_four_point_gpa_box_is_not_mistaken_for_the_scale_box(engine):
+    engine.see([Field(key="a", label="CGPA", kind="text"), Field(key="b", label="GPA (out of 4)", kind="text")])
+    assert ask(engine, "CGPA", "text") == "8.0/10"
+    assert ask(engine, "GPA Scale", "text") == "10"
+
+def _school_engine(engine):
+    engine.raw = {**engine.raw, "school": {"class_10": {"board": "CBSE", "school": "Sample School", "year": "2019-2020",
+                                                        "percentage": 72.0},
+                                           "class_12": {"board": "ISC", "school": "Example High", "year": "2021-2022",
+                                                        "percentage": 65.5}}}
+    engine.edu["end"] = "2027-05"
+    return engine
+
+
+def test_previous_education_blocks_use_school_records(engine):
+    from app.apply.fill import choose_option
+    e = _school_engine(engine)
+    blocks = ["Previous Education 1", "Previous Education 2"]
+    labels = [("Education Type", "select"), ("Year Of Passing", "select"), ("Percentage/CGPA", "radio"),
+              ("Percentage", "text")]
+    fields = [Field(key=f"{b}{l}", label=l, kind=k, section=b) for b in blocks for l, k in labels]
+    fields.insert(0, Field(key="ug", label="Year Of Passing", kind="select", section="Education Details"))
+    e.see(fields)
+    got = {f.key: e.answer(f).value for f in fields}
+    assert choose_option(["10th", "12th/Diploma", "Under Graduate"], got["Previous Education 1Education Type"]) == "10th"
+    assert choose_option(["10th", "12th/Diploma", "Under Graduate"], got["Previous Education 2Education Type"]) \
+        == "12th/Diploma"
+    assert got["Previous Education 1Year Of Passing"] == ["2020"] and got["Previous Education 2Year Of Passing"] == ["2022"]
+    assert got["Previous Education 1Percentage/CGPA"][0] == "Percentage"
+    assert got["Previous Education 1Percentage"] == "72" and got["Previous Education 2Percentage"] == "65.5"
+    assert got["ug"][0] == "2027"  # the degree block is untouched
+
+
+def test_block_level_follows_what_education_type_shows(engine):
+    e = _school_engine(engine)
+    fields = [Field(key="t", label="Education Type", kind="select", section="Previous Education 1", value="12th/Diploma"),
+              Field(key="p", label="Percentage", kind="text", section="Previous Education 1")]
+    e.see(fields)
+    assert e.answer(fields[1]).value == "65.5"
+
+
+def test_labels_name_the_school_level(engine):
+    e = _school_engine(engine)
+    assert ask(e, "10th Percentage", "text") == "72"
+    assert ask(e, "Class XII board") == ["ISC", "Council for the Indian School Certificate Examinations", "CISCE"]
+    assert ask(e, "12th year of passing", "text") == "2022"
+    assert ask(e, "Do you have 10+ years of experience?", "radio") != "72"
+
+
+def test_sweep_of_common_student_questions(engine):
+    from app.apply.fill import choose_option
+    e = _school_engine(engine)
+    e.raw = {**e.raw, "skills": {"languages": {"strong": ["Python"], "comfortable": ["Java"]}},
+             "achievements": {"competitions": ["National hackathon (participant)"], "certifications": []}}
+    e.edu["start"] = "2023-08"
+    sel = lambda label, opts, kind="select": choose_option(opts, ask(e, label, kind))  # noqa: E731
+    assert ask(e, "Percentage", "text") is None          # a CGPA is never passed off as a percentage
+    assert ask(e, "Programming languages known", "text") == "Python, Java"
+    assert ask(e, "College Email ID", "email") is None
+    assert ask(e, "Diploma percentage", "text") == "N/A"
+    assert sel("Passout year", ["2026", "2027"]) == "2027"
+    assert sel("Course", ["MCA", "B.Tech", "M.Tech"]) == "B.Tech"
+    assert sel("Qualification / Category", ["PhD", "UG/PG", "Research Assistant"], "radio") == "UG/PG"
+    assert ask(e, "Internship Duration", "text").startswith("Flexible")
+    assert sel("Any gap in education?", ["Yes", "No"], "radio") == "No"
+    assert ask(e, "Total Experience (in years)", "number") == "0"
+    assert sel("Are you a fresher or experienced?", ["Fresher", "Experienced"], "radio") == "Fresher"
+    assert sel("Are you related to any employee?", ["Yes", "No"], "radio") == "No"
+    assert sel("Can you join immediately?", ["Yes", "No"], "radio") == "Yes"
+    assert sel("Have you participated in hackathons?", ["Yes", "No"], "radio") == "Yes"
+    rate = Field(key="r", label="Rate your Python skills (1-5)", kind="select", options=["1", "2", "3", "4", "5"])
+    assert e.answer(rate).value == "4"
+    assert ask(e, "Rate your Rust skills (1-5)", "select") is None  # not in your profile: asked
+    assert ask(e, "Roll number", "text") == "SECRET-REG"
+    assert ask(e, "Do you have 10+ years of experience?", "radio") != "72"
+
+
+
+class _FakeWriter:
+    calls = 0
+
+    def write(self, *a, **k):  # noqa: ANN002, ANN003
+        self.calls += 1
+        return "I am a final-year B.Tech student..."
+
+
+def test_wellfound_primary_location_box_gets_your_city_not_an_essay(engine):
+    engine.writer = _FakeWriter()
+    label = "Your primary location is too broad. Update to a more specific location."
+    combo = ask(engine, label, "combobox")
+    assert combo["type"] == engine.p.identity.city
+    assert ask(engine, label, "text").startswith(engine.p.identity.city)
+    assert ask(engine, "Primary location", "text").startswith(engine.p.identity.city)
+
+
+@pytest.mark.parametrize("label", ["Please enter a valid value for this field", "Search for a company or school",
+                                   "Native town"])
+def test_the_ai_never_writes_into_warnings_or_place_boxes(engine, label):
+    engine.writer = _FakeWriter()
+    assert ask(engine, label, "text") is None
+    assert engine.writer.calls == 0
+
+
+def test_the_ai_still_answers_real_questions_that_mention_places(engine):
+    engine.writer = _FakeWriter()
+    assert ask(engine, "Tell us about a search or ranking system you built", "textarea").startswith("I am")
+
+
+
+def test_a_question_mentioning_a_phone_camera_never_gets_your_number(engine):
+    label = ("Given a large dataset of unlabelled images of sneakers captured on a phone camera, how would you filter "
+             "out images which are blurred/out of focus? *")
+    assert ask(engine, label, "textarea") is None
+    assert ask(engine, "Phone number", "text") == engine.p.identity.phone
+    assert ask(engine, "Mobile", "tel") == engine.p.identity.phone
+
+
+class _FakeChooser(_FakeWriter):
+    def __init__(self, picks):
+        self.picks = picks
+
+    def choose(self, question, options, job, *, multi):  # noqa: ANN001, ARG002
+        self.calls += 1
+        return [o for o in options if o in self.picks] or None
+
+
+def test_ai_chooses_from_real_options_only(engine):
+    engine.writer = _FakeChooser(["Built several projects with them", "Made up option"])
+    f = Field(key="k", label="What is your proficiency in PyTorch and Python?", kind="combobox",
+              options=["Never used them", "Used them in a course", "Built several projects with them"])
+    a = engine.ai_choose(f)
+    assert a.value == "Built several projects with them" and a.source == "ai"
+    engine.writer = _FakeChooser([])
+    assert engine.ai_choose(f) is None                       # the profile doesn't settle it: you answer
+    sensitive = Field(key="k", label="PAN card number", kind="select", options=["A", "B"])
+    assert engine.ai_choose(sensitive) is None

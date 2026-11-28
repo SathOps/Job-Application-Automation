@@ -44,6 +44,23 @@ SENSITIVE = re.compile(r"\bpan\b|pan card|permanent account number|aadha?ar|pass
 # "I'm not currently employed" boxes: you're a full-time student (decided 2026-11-28)
 NOT_EMPLOYED = re.compile(r"\bnot (currently )?(employed|working)\b|\bcurrently (unemployed|not (employed|working))\b|"
                           r"^unemployed\b|no current (employer|company|job)", re.I)
+# Boxes the AI writer must never fill: site warnings and search boxes always; place boxes ("Primary location")
+# unless the label is a real question. Wellfound's "Your primary location is too broad" sits right above its
+# location box and was read as the question.
+NO_AI = re.compile(r"too broad|more specific|is required|invalid|enter a valid|^search\b|type to search", re.I)
+NO_AI_PLACE = re.compile(r"\b(location|city|town|address|pin ?code|zip|search)\b", re.I)
+QUESTIONISH = re.compile(r"\b(why|how|describe|tell|explain|what|share|walk us)\b|\?", re.I)
+# "GPA (out of 4.0)", "GPA on a 4-point scale", "GPA/4": US-style forms want your CGPA converted to a 4.0 scale
+FOUR_SCALE = re.compile(r"(out of|on an?|scale of|/|max(imum)?( of)?)\s*4(\.0+)?\b|\b4(\.0+)?[- ]?(point|pt)?[- ]?scale", re.I)
+SCALE = re.compile(r"c?gpa.{0,12}(out of|scale|max(imum)?)|(out of|scale|max(imum)?).{0,12}c?gpa|^out of\b", re.I)
+# school blocks (10th / 12th), told apart from your degree by their label or the heading of their block
+LEVEL_12 = re.compile(r"\b12(th)?\b|class ?(xii|12)\b|\bhsc\b|intermediate|senior secondary|higher secondary|\bpuc\b|"
+                      r"diploma|\+ ?2\b", re.I)
+LEVEL_10 = re.compile(r"\b10(th)?\b|class ?(x|10)\b|\bssc\b|matric|secondary school", re.I)
+SCHOOL_WORDS = re.compile(r"percent|marks|score|aggregate|cgpa|gpa|grade|board|year|passing|school|education|"
+                          r"qualification|stream|result|institute", re.I)
+PREVIOUS_EDU = re.compile(r"previous education|other education|additional education|past education|school(ing)? "
+                          r"(education|details)|secondary education|education \d", re.I)
 # the job title / company boxes that sit next to such a checkbox: left empty
 CURRENT_JOB = re.compile(r"^(current |your )?(job )?(title|role|position|designation)$|"
                          r"^(current |your )?(company|employer|organi[sz]ation)( name)?$", re.I)
@@ -93,10 +110,46 @@ class AnswerEngine:
         self.ai_calls = 0
         self.has_middle = False
         self.not_employed_box = False
+        self.has_scale_box = False
+        self.section_level: dict[str, str] = {}
+
+    def ai_choose(self, f: Field) -> Answer | None:
+        """No saved answer or profile rule fits this list's real options: let the AI pick what's true for you."""
+        label = f.clean_label
+        if not self.writer or not f.options or SENSITIVE.search(label) or NO_AI.search(label):
+            return None
+        picks = self.writer.choose(label, f.options, self.job, multi=f.kind == "checkbox_group")
+        self.ai_calls = self.writer.calls
+        if not picks:
+            return None
+        return Answer(picks if f.kind == "checkbox_group" else picks[0], "ai", "Chosen by AI from your profile: check it")
+
+    @staticmethod
+    def _no_ai(label: str) -> bool:
+        """Site warnings, search boxes and place boxes ("Primary location") never get AI-written text."""
+        return bool(NO_AI.search(label) or (NO_AI_PLACE.search(label) and not QUESTIONISH.search(label)))
 
     def see(self, fields: list[Field]) -> None:
         """Look at the whole form first: a Middle name field changes what goes in First name."""
         self.has_middle = self.has_middle or any(MIDDLE.search(f.clean_label) for f in fields)
+        self.has_scale_box = self.has_scale_box or any(SCALE.search(f.clean_label) and not FOUR_SCALE.search(f.clean_label)
+                                                        for f in fields)
+        # which school level each repeated block is: its heading, else what its Education Type shows, else order
+        prev: list[str] = []
+        for f in fields:
+            sec = (f.section or "").strip()
+            if not sec:
+                continue
+            lvl = "12" if LEVEL_12.search(sec) else "10" if LEVEL_10.search(sec) else None
+            if not lvl and re.search(r"education (type|level)|qualification", f.clean_label, re.I) and f.value:
+                lvl = "12" if LEVEL_12.search(f.value) else "10" if LEVEL_10.search(f.value) else None
+            if lvl:
+                self.section_level.setdefault(sec, lvl)
+            elif PREVIOUS_EDU.search(sec) and sec not in prev:
+                prev.append(sec)
+        free = [lv for lv in ("10", "12") if lv not in self.section_level.values()]
+        for sec, lvl in zip([s for s in prev if s not in self.section_level], free):
+            self.section_level[sec] = lvl
         self.not_employed_box = self.not_employed_box or any(
             f.kind == "checkbox" and NOT_EMPLOYED.search(f.clean_label) for f in fields)
 
@@ -110,6 +163,9 @@ class AnswerEngine:
             return Answer("RESUME", "resume")
         if SENSITIVE.search(label):
             return None  # you type these yourself; the app never stores or fills them
+        level = self._school_level(f, label)
+        if level:  # a 10th / 12th block: only your school records answer it, never your degree's answers
+            return self._school(f, label, level)
         if NAME_FIELD.search(label):  # your name comes from the profile, never from older typed answers
             rule = self._rules(f, label)
             if rule is not None:
@@ -124,7 +180,7 @@ class AnswerEngine:
         rule = self._rules(f, label)
         if rule is not None:
             return rule
-        if self.writer and f.kind in ("text", "textarea") and len(label) > 12:
+        if self.writer and f.kind in ("text", "textarea") and len(label) > 12 and not self._no_ai(label):
             text = self.writer.write(label, self.job, f.maxlength, long=f.kind == "textarea")
             self.ai_calls = self.writer.calls
             if text:
@@ -132,6 +188,89 @@ class AnswerEngine:
         return None
 
     # ------------------------------------------------------------------ helpers
+
+    def _study_progress(self) -> tuple[int, int]:
+        """(year of study 1-4, semester 1-8) today, from when your degree started."""
+        y, _, m = str(self.edu.get("start")).partition("-")
+        today = date.today()
+        months = (today.year - int(y)) * 12 + today.month - int(m or 8)
+        return max(1, min(months // 12 + 1, 4)), max(1, min(months // 6 + 1, 8))
+
+    def _skill_rating(self, f: Field, L: str) -> Answer | None:
+        """"Rate your Python skills (1-5)": strong / comfortable / familiar in your profile, scaled to the options."""
+        if not re.search(r"\brate (your|yourself)|rating (in|for|of)|proficiency (in|level|with)|"
+                         r"how (good|proficient|comfortable|strong) are you (in|with|at)|skill level", L):
+            return None
+        sk = self.raw.get("skills") or {}
+        langs = sk.get("languages") or {}
+        level = None
+        for name, lv in [*((n, "strong") for n in langs.get("strong", [])),
+                         *((n, "comfortable") for n in langs.get("comfortable", [])),
+                         *((n, "familiar") for n in langs.get("familiar", []))]:
+            if re.search(rf"(?<![a-z0-9]){re.escape(name.lower())}(?![a-z0-9+#])", L):
+                level = lv
+                break
+        if level is None:
+            others = [x for k, v in sk.items() if k not in ("languages", "soft", "never_claim") and isinstance(v, list)
+                      for x in v]
+            if any(re.search(rf"(?<![a-z0-9]){re.escape(str(x).lower())}(?![a-z0-9+#])", L) for x in others):
+                level = "comfortable"
+        if level is None:
+            return None
+        share = {"strong": 0.8, "comfortable": 0.6, "familiar": 0.4}[level]
+        nums = sorted({int(o) for o in f.options if str(o).strip().isdigit()})
+        if nums:
+            return Answer(str(min(nums, key=lambda n: abs(n - round(share * nums[-1])))), "profile",
+                          f"Self-rating from your profile ({level})")
+        words = {"strong": ["Advanced", "Proficient", "Expert"], "comfortable": ["Intermediate", "Good"],
+                 "familiar": ["Beginner", "Basic", "Elementary"]}[level]
+        m = re.search(r"\((\d+)\s*-\s*(\d+)\)|out of (\d+)", L)
+        if m and f.kind in ("text", "number"):
+            top = int(m.group(2) or m.group(3))
+            return Answer(str(round(share * top)), "profile", f"Self-rating from your profile ({level})")
+        return Answer(words, "profile", f"Self-rating from your profile ({level})") if f.kind != "text" else None
+
+    def _school_level(self, f: Field, label: str) -> str | None:
+        if SCHOOL_WORDS.search(label) and not re.search(
+                r"experience|work|salary|ctc|stipend|notice|days|weeks|months|hours|\bage\b|employ|lpa|\+", label, re.I):
+            if re.search(r"diploma", label, re.I) and not re.search(r"12|xii|hsc|intermediate|secondary|puc", label, re.I):
+                return "diploma"
+            if LEVEL_12.search(label):
+                return "12"
+            if LEVEL_10.search(label):
+                return "10"
+        return self.section_level.get((f.section or "").strip())
+
+    def _school(self, f: Field, label: str, level: str) -> Answer | None:
+        if level == "diploma":  # you didn't do a diploma (12th instead)
+            return Answer("N/A", "profile", "No diploma: you did 12th") if f.required and f.kind in ("text", "textarea") \
+                else (Answer("No", "profile") if f.kind in ("radio", "select") and re.search(r"^(do|have|did) you", label, re.I)
+                      else None)
+        s = (self.raw.get("school") or {}).get(f"class_{level}") or {}
+        if not s:
+            return None
+        L = label.lower()
+        P = lambda v, note=None: Answer(v, "profile", note)  # noqa: E731
+        if re.search(r"education (type|level)|qualification|^level|course", L):
+            return P(["10th", "SSC", "Class X", "Class 10", "Secondary", "Matriculation"] if level == "10" else
+                     ["12th/Diploma", "12th", "HSC", "Intermediate", "Class XII", "Class 12", "Senior Secondary",
+                      "Higher Secondary"])
+        if re.search(r"percentage ?/ ?c?gpa|c?gpa ?/ ?percentage|(grading|marking|score|marks|result) (system|type)", L):
+            return P(["Percentage", "Marks", "Percent"])
+        if re.search(r"year|passing|completion|graduat", L):
+            year = str(s.get("year") or "")[-4:]
+            return P([year]) if f.kind in ("select", "combobox", "radio") else P(year) if year else None
+        if re.search(r"percent|marks|score|aggregate|result", L) and s.get("percentage") is not None:
+            pct = s["percentage"]
+            return P(str(int(pct)) if float(pct).is_integer() else str(pct))
+        if re.search(r"board", L) and s.get("board"):
+            full = {"CBSE": "Central Board of Secondary Education",
+                    "ISC": "Council for the Indian School Certificate Examinations",
+                    "ICSE": "Council for the Indian School Certificate Examinations"}.get(s["board"])
+            return P([s["board"]] + ([full, "CISCE"] if full and s["board"] in ("ISC", "ICSE") else [full] if full else []))
+        if re.search(r"school|institut|college", L) and s.get("school"):
+            return P(s["school"])
+        return None  # e.g. a CGPA box for a school you have a percentage for: left to you
 
     def _country_in(self, label: str) -> str | None:
         padded = f" {label.lower()} "
@@ -216,6 +355,92 @@ class AnswerEngine:
             return P(month if m.group(2) == "month" else year) if src else None
 
         short = len(L) <= 70
+        yes_no = f.kind in ("radio", "select", "combobox", "checkbox")
+        # --- student / campus questions (from the 2026-11-28 sweep of common forms)
+        if re.search(r"(college|university|institute|institution|student|official|academic|edu) e-?mail", L):
+            return None  # your college email isn't in the profile: asked once, then remembered
+        if re.search(r"programming languages?|coding languages?|languages? (you )?(code|program)|tech(nical)? languages?", L):
+            sk = (self.raw.get("skills") or {}).get("languages") or {}
+            langs = [*sk.get("strong", []), *sk.get("comfortable", [])]
+            if not langs:
+                return None
+            return P(langs) if f.kind in ("checkbox_group", "select", "combobox") else P(", ".join(langs))
+        if re.search(r"(registration|enrol?ment|roll|university|student|admission|hall ticket) (no|number|id)\b|"
+                     r"^roll no|^reg(istration)?\.? no", L):
+            reg = self.edu.get("registration_no")
+            return P(str(reg)) if reg else None
+        if re.search(r"^(your |current )?age\b|^age \(|how old are you", L) and i.date_of_birth:
+            try:
+                dob, today = date.fromisoformat(str(i.date_of_birth)), date.today()
+                return P(str(today.year - dob.year - ((today.month, today.day) < (dob.month, dob.day))))
+            except ValueError:
+                return None
+        if re.search(r"gaps? (in|during|between) (your )?(education|studies|academics|study)|education(al)? gaps?|"
+                     r"any (academic |education(al)? |study )?gaps?\b|year gap|gap years?|break in (your )?(education|studies)", L):
+            if f.kind in ("number", "text") and re.search(r"years?|how (many|long)|duration|number", L):
+                return P("0")
+            return P(["No", "None", "0", "No gap"])
+        if re.search(r"(currently|presently) (pursuing|studying|enrolled)|are you (a )?(current |currently )?(a )?student\b|"
+                     r"still studying", L) and yes_no:
+            return P("Yes")
+        if re.search(r"final[- ]year student|in (your )?final year|(are you|currently) in (the )?final year", L) and yes_no:
+            return P("Yes")
+        if re.search(r"(current )?year of (study|studying)|which year (are you|of)|current year of (your )?(degree|course|study)|"
+                     r"^current year$|^year$", L) and "passing" not in L and self.edu.get("start"):
+            yr, _ = self._study_progress()
+            words = {1: "First", 2: "Second", 3: "Third", 4: "Fourth"}
+            sfx = {1: "st", 2: "nd", 3: "rd"}.get(yr, "th")
+            return P([f"{yr}{sfx}", f"{yr}{sfx} Year", "Final Year", str(yr), ["I", "II", "III", "IV"][yr - 1],
+                      words[yr], f"{words[yr]} Year"] if yr == 4 else [f"{yr}{sfx}", f"{yr}{sfx} Year", str(yr)])
+        if re.search(r"(current |present )?semester", L) and "start" not in L and self.edu.get("start"):
+            _, sem = self._study_progress()
+            sfx = {1: "st", 2: "nd", 3: "rd"}.get(sem, "th")
+            return P([f"{sem}{sfx}", str(sem), f"Semester {sem}", f"{sem}{sfx} Semester", f"Sem {sem}"])
+        if re.search(r"fresher or experienced|experienced or (a )?fresher|(candidate|applicant|profile) type|"
+                     r"are you (a )?fresher", L):
+            return P(["Fresher", "Yes"] if "are you" in L and "or" not in L else ["Fresher", "Student", "Entry Level"])
+        if re.search(r"(total|overall|work|relevant|professional) experience.{0,25}(years|yrs|in years|months)", L):
+            if f.kind in ("number", "text"):
+                return P("0")
+            return P(["Fresher", "0", "0-1", "0 - 1", "Less than 1 year", "< 1", "None", "0 years"])
+        if re.search(r"related to (any|an) (of our )?(current |existing )?employees?|relatives? (working|employed|who work|in)|"
+                     r"family members? (working|employed|who work)|(friends?|relatives?) (working|employed) (at|with|in)", L):
+            return P("No")
+        if re.search(r"(join|start) immediately|immediate (joiner|joining)|available to (join|start) (immediately|now|asap)", L) \
+                and yes_no:
+            return P("Yes")
+        if re.search(r"internship duration|duration of (the |your )?internship|how long (can|would|will) you (intern|work)|"
+                     r"internship period|preferred (internship )?duration|available for how (long|many months)", L):
+            if f.kind in ("text", "textarea"):
+                return P("Flexible: available for any duration, starting immediately")
+            return P(["6 months", "6 Months", "Flexible", "Any", "6+ months", "3-6 months", "6", "3 months"])
+        if re.search(r"available for (a |the )?(full[- ]time )?(\d+|six|three)[- ]?months?|(\d+|six|three)[- ]months? "
+                     r"(full[- ]time )?internship|full[- ]time internship", L) and yes_no:
+            return P("Yes")  # you said: any duration, available immediately
+        if re.search(r"(employment|job|opportunity|position|engagement) type|type of (employment|job|role|opportunity)|"
+                     r"looking for (an? )?(internship|full[- ]time|job)", L) and f.kind in ("select", "combobox", "radio"):
+            intern = (self.job.job_type or "") == "internship" or "intern" in (self.job.title or "").lower()
+            return P(["Internship", "Intern", "Full-time", "Full Time"] if intern else ["Full-time", "Full Time", "Internship"])
+        if re.search(r"(preferred |desired )?(work|working) (mode|model|arrangement|setup|preference|style)|mode of work|"
+                     r"remote or (on-?site|office|hybrid)|(on-?site|hybrid),? (or )?remote", L) and "current" not in L:
+            pref = (self.p.targeting.work_mode or "any").lower() if hasattr(self.p.targeting, "work_mode") else "any"
+            order = {"remote": ["Remote"], "hybrid": ["Hybrid"], "onsite": ["On-site", "Onsite", "Office"]}.get(pref, [])
+            return P(order + ["Any", "Flexible", "Open to all", "Hybrid", "On-site", "Onsite", "In-office", "Office", "Remote"])
+        if re.search(r"(participated|taken part) in (any )?hackathons?|hackathon experience|attended (any )?hackathons?", L):
+            hacks = [c for c in ((self.raw.get("achievements") or {}).get("competitions") or []) if "hackathon" in c.lower()]
+            if yes_no:
+                return P("Yes" if hacks else "No")
+            return P("; ".join(hacks)) if hacks else None
+        if re.search(r"(any|your) certifications?|certifications? (you have|completed|done)|^certifications?$|"
+                     r"courses? (completed|certifications?)", L):
+            certs = (self.raw.get("achievements") or {}).get("certifications") or []
+            if yes_no:
+                return P("Yes" if certs else "No")
+            return P("; ".join(f"{c['name']} ({c['issuer']}{', ' + str(c['year']) if c.get('year') else ''})"
+                               for c in certs)) if certs else None
+        rating = self._skill_rating(f, L)
+        if rating is not None:
+            return rating
         # --- identity
         if not short:
             pass
@@ -231,7 +456,9 @@ class AnswerEngine:
             return P(i.full_name)
         if re.search(r"e-?mail", L):
             return P(i.email)
-        if re.search(r"phone|mobile|contact number|whatsapp", L):
+        # a phone-number box, not a question that mentions a phone ("…images captured on a phone camera…")
+        if short and re.search(r"phone|mobile|contact number|whatsapp", L) and not QUESTIONISH.search(L) and \
+                not re.search(r"camera|app\b|device|os\b|android|ios", L):
             if f.kind in ("select", "combobox"):
                 return P(["India +91", "India", "+91"])
             return P(i.phone)
@@ -283,8 +510,10 @@ class AnswerEngine:
             prefs = list(dict.fromkeys(prefs + (["Bengaluru"] if "Bangalore" in prefs else []))) or [i.city]
             return P({"type": prefs[0], "want": prefs}) if f.kind == "combobox" else P(prefs if f.kind in (
                 "select", "radio") else ", ".join(prefs))
-        if short and re.search(r"^(current )?(city|location)|where are you (currently )?(based|located|living)|"
-                               r"current location|city of residence|^location", L):
+        if (short and re.search(r"^(current )?(city|location)|where are you (currently )?(based|located|living)|"
+                                r"current location|city of residence|^location", L)) or \
+                re.search(r"(primary|home|base|your|residential) (location|city)|more specific location|"
+                          r"location is too broad|city you live in", L):
             city = f"{i.city}, {i.state}, {i.country}" if i.state else f"{i.city}, {i.country}"
             if f.kind == "combobox":
                 return P({"type": i.city, "want": [city, f"{i.city}, {i.state}", i.city]})
@@ -304,22 +533,68 @@ class AnswerEngine:
         if re.search(r"^(school|university|college|institution|institute)( name)?$|name of (your )?(school|university|college)", L):
             name = "Example University"
             return P({"type": "Example", "want": ["Example", name]}) if f.kind == "combobox" else P(name)
+        if re.search(r"education (type|category)|type of (education|qualification|degree)|qualification (type|level)|"
+                     r"course (type|level)|^level of (study|education)", L):
+            return P(["Under Graduate", "Undergraduate", "UG", "Graduation", "Bachelor's Degree", "Bachelor's", "Bachelor"])
         if re.search(r"highest (level of )?(education|qualification|degree)|education (status|level)|"
                      r"highest education", L):
             return P(["Bachelor's degree (pursuing)", "Pursuing Bachelor", "Currently pursuing", "Bachelor's Degree",
-                      "Bachelor's", "Bachelor", "Undergraduate", "B.Tech", "B.E/B.Tech", "Graduate"])
-        if short and re.search(r"^degree|degree (type|name)|qualification", L):
-            return P(["Bachelor's Degree", "Bachelor of Technology", "B.Tech", "BTech", "Bachelor", "B.E",
-                      "Bachelor of Engineering", "Undergraduate"])
+                      "Bachelor's", "Bachelor", "Undergraduate", "Under Graduate", "B.Tech", "B.E/B.Tech", "Graduate"])
+        if short and re.search(r"^degree|degree (type|name)|qualification|^course( name)?$|^program(me)?( name)?$|"
+                               r"^(current )?course of study", L):
+            return P(["Bachelor's Degree", "Bachelor of Technology", "B.Tech", "BTech", "Bachelor", "B.E/B.Tech", "B.E",
+                      "Bachelor of Engineering", "Undergraduate", "Under Graduate", "UG/PG", "UG"])
         if short and re.search(r"discipline|major|field of study|branch|speciali[sz]ation|stream", L):
             return P(["Computer Science and Engineering (Data Science)", "Computer Science", "Computer Engineering",
                       "Data Science", "Computer Science & Engineering"])
+        # --- campus-style extras
+        if re.search(r"offers? in hand|hold(ing)? (any )?(other |existing |current )?(job )?offers?|"
+                     r"(other|existing|pending|current) (job )?offers?\b", L):
+            return P("No")
+        if re.search(r"backlogs?|arrears?|\bkts?\b", L):
+            history = re.search(r"history|ever|previous|past|any time|cleared", L)
+            had = bool(self.edu.get("backlog_history")) if history else bool(self.edu.get("active_backlogs"))
+            if had:
+                return None  # yours to answer
+            if f.kind in ("number", "text") and not re.search(r"do you|have you|any\b", L):
+                return P("0")
+            return P(["0", "No", "None", "Nil", "No backlogs"])
+        if re.search(r"(full[- ]time|part[- ]time|regular|distance).{0,30}(mode|graduation|degree|course|programme|program)|"
+                     r"mode of (study|education|graduation|course|degree)|(graduation|degree|course) mode", L):
+            return P(["Full-Time", "Full Time", "Full-time", "Regular", "Full time (regular)"])
+        if short and re.search(r"^(primary |key |top |technical |core |your )?skills?( set)?$|skills you have|"
+                               r"technical skills|key skills|primary skills", L):
+            skills = ["Python", "Machine Learning", "Deep Learning", "Artificial Intelligence", "Generative AI", "RAG",
+                      "LLM", "Agentic AI", "PyTorch", "TensorFlow", "scikit-learn", "LangChain", "SQL", "FastAPI",
+                      "Prompt Engineering", "React", "Java", "Data Science", "OOP", "Data Structures"]
+            if f.kind in ("text", "textarea"):
+                return P("Python, Machine Learning, Deep Learning, Generative AI (LLMs, RAG, Agentic AI), PyTorch, "
+                         "TensorFlow, scikit-learn, LangChain, SQL, FastAPI, React")
+            if f.kind == "checkbox_group":
+                return P(skills)
+            return P({"type": None, "want": skills, "multi": True})
+        # "Percentage / CGPA": which kind of score you'll give (yours is a CGPA)
+        if f.kind in ("radio", "select", "combobox") and re.search(r"percentage ?/ ?c?gpa|c?gpa ?/ ?percentage|"
+                r"(grading|marking|score|marks|result) (system|type|format)|percentage or c?gpa|c?gpa or percentage", L):
+            return P(["CGPA", "GPA", "CGPA (out of 10)", "Grade points"])
+        if re.search(r"gpa|grade point", L) and FOUR_SCALE.search(L) and "class" not in L:
+            cg, scale = self.edu.get("cgpa"), self.edu.get("cgpa_scale", 10)
+            if cg is None:
+                return None
+            return P(f"{float(cg) / float(scale) * 4:.2f}", "your CGPA converted to a 4.0 scale")
+        if re.search(r"c?gpa.{0,12}(out of|scale|max(imum)?)|(out of|scale|max(imum)?).{0,12}c?gpa|^out of$", L):
+            return P(str(self.edu.get("cgpa_scale", 10)))
+        if re.search(r"percent", L) and not re.search(r"c?gpa|grade", L) and "class" not in L:
+            pct = self.edu.get("percentage")  # a CGPA is never passed off as a percentage
+            return P(str(pct)) if pct is not None else None
         if re.search(r"gpa|cgpa|grade|percentage|aggregate", L) and "class" not in L:
             cg = self.edu.get("cgpa")
             if cg is None:
                 return None
-            return P(f"{cg}" if f.kind == "number" or "10" in L else f"{cg}/{self.edu.get('cgpa_scale', 10)}")
-        if re.search(r"graduat|passing (out )?year|year of (passing|completion)|batch|class of|expected completion", L):
+            plain = f.kind == "number" or "10" in L or self.has_scale_box  # the scale has its own box
+            return P(f"{cg}" if plain else f"{cg}/{self.edu.get('cgpa_scale', 10)}")
+        if re.search(r"graduat|passing (out )?year|year of (passing|completion)|pass ?out|passing out|batch|class of|"
+                     r"expected completion", L):
             month, year = _month_year(self.edu.get("end"))
             if "month" in L:
                 return P(month)
@@ -354,7 +629,8 @@ class AnswerEngine:
         # --- current role / experience level
         if re.search(r"current (company|employer|organi[sz]ation)|^org$|^current workplace", L):
             return P("Student, Example University (final year)")
-        if re.search(r"(primary|desired|preferred|target|ideal) (job )?(role|position|job title)|"
+        if re.search(r"(primary|desired|preferred|target|ideal|interested) (job )?(roles?|positions?|job titles?)|"
+                     r"roles? (you('re| are) )?interested|interested in (which|what) roles?|"
                      r"(what|which) (kind of |type of )?(roles?|positions?) (are you|do you want)", L):
             fams = {fm.key: fm.label for fm in self.p.targeting.role_families}
             mine = [fams[k] for k in self.p.targeting.focus_families if k in fams]
@@ -455,7 +731,8 @@ class AnswerEngine:
 
 class _Written(BaseModel):
     category: Literal["why_company", "why_role", "about_you", "strengths", "weakness", "technical_challenge",
-                      "teamwork", "failure", "leadership", "cover_letter", "career_goals", "additional_info", "novel"]
+                      "teamwork", "failure", "leadership", "cover_letter", "career_goals", "additional_info", "knowledge",
+                      "novel"]
     answer: str
 
 
@@ -467,6 +744,10 @@ First classify the question:
 - why_company, why_role, about_you, strengths, weakness, technical_challenge, teamwork, failure, leadership,
   cover_letter, career_goals: answer from the matching stored answers, tailored to the company/role.
 - additional_info ("anything else?"): one or two sentences pointing to the most relevant project.
+- knowledge: a technical or conceptual question testing what the candidate knows ("How would you filter out blurry
+  images?", "How do language and vision transformers differ?"). Answer it correctly and concretely, as a strong
+  final-year ML student would: the approach, the key idea, a trade-off. You may mention a profile project only where
+  it genuinely relates. Never claim experience, results or tools the profile doesn't show.
 - novel: anything asking for a fact the profile doesn't state (specific tool experience, years with a skill,
   availability for shifts or travel, a yes/no not covered, salary history, personal circumstances…). For novel,
   return an empty answer: the candidate will answer it themselves.
@@ -475,6 +756,20 @@ Keep within the length limit. No placeholders like [Company]. No markdown.
 
 CANDIDATE PROFILE AND STORED ANSWERS:
 {profile}"""
+
+
+CHOOSER_SYSTEM = """You answer ONE multiple-choice question on a job application for the candidate below.
+Pick the option(s) that are TRUE for the candidate, using only the profile and stored answers. Prefer the honest
+option over the flattering one. If the question asks for a fact the profile doesn't settle (personal circumstances,
+a specific tool or number not listed, a preference never stated), return no choice: the candidate answers it.
+Return options exactly as written in the list.
+
+CANDIDATE PROFILE AND STORED ANSWERS:
+{profile}"""
+
+
+class _Chosen(BaseModel):
+    choice: list[str]
 
 
 class AnswerWriter:
@@ -495,6 +790,36 @@ class AnswerWriter:
         keep = {k: safe.get(k) for k in ("education", "experience", "projects", "skills", "achievements", "answers",
                                          "spoken_languages")}
         self.system = WRITER_SYSTEM.format(profile=json.dumps(keep, ensure_ascii=False, default=str))
+        self.chooser_system = CHOOSER_SYSTEM.format(profile=json.dumps(keep, ensure_ascii=False, default=str))
+
+    def choose(self, question: str, options: list[str], job: JobContext, *, multi: bool) -> list[str] | None:
+        """Pick from a dropdown / radio / checkbox list. None when the profile doesn't settle it or AI is used up."""
+        from google.genai import errors, types
+
+        from app.matcher import usage_today
+
+        usage = usage_today(self.session)
+        if usage.exhausted or usage.requests >= self.daily_limit:
+            return None
+        prompt = json.dumps({"question": question, "options": options[:60], "pick": "one or more" if multi else "exactly one",
+                             "company": job.company, "role": job.title}, ensure_ascii=False)
+        try:
+            resp = self.client.models.generate_content(
+                model=self.model, contents=prompt,
+                config=types.GenerateContentConfig(system_instruction=self.chooser_system, temperature=0,
+                                                   response_mime_type="application/json", response_schema=_Chosen))
+        except errors.ClientError as exc:
+            usage.requests += 1
+            if exc.code == 429:
+                usage.exhausted = "day" in str(exc).lower()
+            self.session.flush()
+            return None
+        usage.requests += 1
+        self.calls += 1
+        self.session.flush()
+        out = resp.parsed or _Chosen.model_validate_json(resp.text or '{"choice":[]}')
+        picks = [o for o in options if o in out.choice]
+        return (picks if multi else picks[:1]) or None
 
     def write(self, question: str, job: JobContext, maxlength: int | None, *, long: bool) -> str | None:
         from google.genai import errors, types

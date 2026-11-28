@@ -131,6 +131,7 @@ class Field:
     maxlength: int | None = None
     value: str = ""
     accept: str | None = None
+    section: str = ""             # heading of the block it's in, to tell repeated blocks apart (10th vs 12th)
 
     @property
     def clean_label(self) -> str:
