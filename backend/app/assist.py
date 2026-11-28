@@ -15,15 +15,15 @@ from urllib.parse import parse_qs, urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field as PField
+from pydantic import BaseModel, Field as PField, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
-from app import tracker
+from app import families, tracker
 from app.api import get_session, get_settings
-from app.apply.answers import SENSITIVE, AnswerEngine, AnswerWriter, JobContext
+from app.apply.answers import COMPANY_SPECIFIC, SENSITIVE, WORK_AUTH, AnswerEngine, AnswerWriter, JobContext
 from app.apply.fill import choose_option
-from app.apply.formscan import Field
+from app.apply.formscan import Field, strip_noise
 from app.apply.platforms import fill_method
 from app.config import Settings
 from app.filters import INDIA
@@ -155,12 +155,15 @@ def _writer(request: Request, raw: dict, session: Session) -> AnswerWriter | Non
 
 
 def _resume_for(profile: Profile, raw: dict, job: Job | None, page_title: str) -> str | None:
-    fam = profile.family(job.role_family) if job and job.role_family else None
+    keys = [f.key for f in profile.targeting.role_families]
+    title = job.title if job else page_title
+    key = families.refine(title, job.role_family, keys) if job and job.role_family else families.family_from_title(title, keys)
+    fam = profile.family(key) if key else None
     if fam is None:
-        title = page_title.lower()
+        low = page_title.lower()
         kw = (raw.get("search") or {}).get("keywords") or {}
         for f in profile.targeting.role_families:
-            if any(k.lower() in title for k in kw.get(f.key, [])):
+            if any(k.lower() in low for k in kw.get(f.key, [])):
                 fam = f
                 break
     fam = fam or (profile.targeting.role_families[0] if profile.targeting.role_families else None)
@@ -192,15 +195,31 @@ class FieldIn(BaseModel):
     name: str | None = None
     options: list[str] = []
     maxlength: int | None = None
-    section: str = PField("", max_length=200)   # heading of the block the field is in ("Previous Education 2")
-    current: str = PField("", max_length=200)   # what it shows now (e.g. "10th" picked in Education Type)
+    section: str = ""   # heading of the block the field is in ("Previous Education 2"), first 200 characters
+    current: str = ""   # what it shows now (e.g. "10th" picked in Education Type), first 200 characters
+
+    @field_validator("section", "current", mode="before")
+    @classmethod
+    def _shorten(cls, v):  # noqa: ANN001, ANN206
+        """A long consent checkbox ("By registering…, you agree…") once failed the whole page: cut, never reject."""
+        return (v or "")[:200] if isinstance(v, str) or v is None else v
 
 
 class AnswersIn(BaseModel):
     url: str = PField(max_length=3000)
-    page_title: str = PField(default="", max_length=500)
-    page_text: str = PField(default="", max_length=20000)
-    fields: list[FieldIn] = PField(max_length=300)
+    page_title: str = ""
+    page_text: str = ""
+    fields: list[FieldIn]
+
+    @field_validator("page_title", "page_text", mode="before")
+    @classmethod
+    def _shorten_text(cls, v, info):  # noqa: ANN001, ANN206
+        return (v or "")[: 500 if info.field_name == "page_title" else 20000] if isinstance(v, str) or v is None else v
+
+    @field_validator("fields", mode="before")
+    @classmethod
+    def _at_most_300(cls, v):  # noqa: ANN001, ANN206
+        return v[:300] if isinstance(v, list) else v
 
 
 class LearnIn(BaseModel):
@@ -318,7 +337,7 @@ def answers(body: AnswersIn, request: Request, session: Session = Depends(get_se
 
     if app and unresolved:
         for u in unresolved:
-            if u["label"]:
+            if u["label"] and not COMPANY_SPECIFIC.search(u["label"]) and not WORK_AUTH.search(u["label"]):
                 tracker.record_question(session, u["label"], application=app)
     return {
         "application_id": app.id if app else None,
@@ -347,8 +366,11 @@ def learn(body: LearnIn, session: Session = Depends(get_session)) -> dict:
     saved = 0
     for a in body.answers:
         label, value = (a.get("label") or "").strip(), (a.get("value") or "").strip()
+        label = strip_noise(label)
         if not label or not value or len(label) > 1000 or SENSITIVE.search(label):
             continue  # IDs, bank details and secrets are never remembered
+        if COMPANY_SPECIFIC.search(label) or WORK_AUTH.search(label):
+            continue  # per-company essays and per-country visa answers are never reused
         q = tracker.record_question(session, label)
         tracker.answer_question(session, q, value[:8000])
         saved += 1

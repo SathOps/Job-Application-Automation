@@ -431,3 +431,68 @@ def test_react_select_dropdown_is_opened_and_answered(client, browser):
     shown = page.evaluate("(k) => window.__jobAppFill.readValues(k)", [{"key": key, "label": "Proficiency"}])
     assert shown[0]["value"] == "Expert"
     page.close()
+
+
+# "Skills*: Search and add your skills" (seen on many job sites): a labelled search box IS the question. It lists
+# suggestions only after you type, and each pick becomes a chip and clears the box.
+TAG_SEARCH_FORM = """<!doctype html><html><body style="margin:0;font:16px sans-serif">
+<div class="field"><label for="sk">Skills<span>*</span></label>
+<div id="chips"></div>
+<input id="sk" placeholder="Search and add your skills" autocomplete="off" style="width:400px"></div>
+<ul id="sugg" style="position:absolute;top:80px;left:8px;width:400px;margin:0;display:none"></ul>
+<script>
+const all = ["Python", "Python Scripting", "PyTorch", "Java", "JavaScript", "SQL", "Machine Learning", "Deep Learning",
+             "Docker", "React", "Figma"];
+const sk = document.getElementById("sk"), sugg = document.getElementById("sugg");
+window.chips = [];
+sk.addEventListener("input", () => setTimeout(() => {
+  const q = sk.value.toLowerCase();
+  sugg.innerHTML = q ? all.filter((s) => s.toLowerCase().includes(q) && !window.chips.includes(s))
+    .map((s) => `<li role="option">${s}</li>`).join("") : "";
+  sugg.style.display = q ? "block" : "none";
+  sugg.querySelectorAll("li").forEach((li) => li.addEventListener("click", () => {
+    window.chips.push(li.textContent); sk.value = ""; sugg.style.display = "none"; }));
+}, 200));
+</script></body></html>"""
+
+
+def test_skills_search_box_is_filled_with_several_skills(client, browser):
+    page = browser.new_page()
+    page.set_content(TAG_SEARCH_FORM)
+    page.add_script_tag(content=(EXT / "page.js").read_text())
+    fields = page.evaluate("window.__jobAppFill.scan()")
+    assert [(f["label"].rstrip("*"), f["kind"]) for f in fields] == [("Skills", "combobox")]
+    want = {"type": None, "want": ["Python", "Java", "SQL", "Machine Learning", "Kubernetes", "Deep Learning"],
+            "fallback": None, "multi": True}
+    out = page.evaluate("(p) => window.__jobAppFill.fill(p)", {"answers": [
+        {"key": fields[0]["key"], "kind": "combobox", "value": want, "source": "profile"}],
+        "unresolved": [], "fields": fields, "resume": None})
+    assert out["filled"] == 1
+    assert page.evaluate("window.chips") == ["Python", "Java", "SQL", "Machine Learning", "Deep Learning"]
+    assert page.evaluate("document.getElementById('sk').value") == ""   # nothing half-typed left ("Kubernetes")
+    page.close()
+
+
+def test_a_long_consent_checkbox_never_fails_the_page(client):
+    consent = "By registering for this opportunity, you agree to share the data mentioned in this form " * 8
+    r = client.post("/api/assist/answers", json={"url": "https://unstop.com/x", "page_title": "x" * 900,
+                                                 "fields": [{"key": "a", "label": consent, "kind": "checkbox",
+                                                             "current": consent, "section": consent},
+                                                            {"key": "b", "label": "First name", "kind": "text"}]})
+    assert r.status_code == 200
+    assert any(a["key"] == "b" for a in r.json()["answers"])
+
+
+def test_a_box_you_already_ticked_is_never_unticked(browser):
+    page = browser.new_page()
+    page.set_content('<label><input type="checkbox" id="c" checked> By registering you agree to the terms</label>'
+                     '<label><input type="checkbox" id="d"> I agree to the privacy policy</label>')
+    page.add_script_tag(content=(EXT / "page.js").read_text())
+    fields = page.evaluate("window.__jobAppFill.scan()")
+    keys = {f["label"][:5]: f["key"] for f in fields}
+    answers = [{"key": keys["By re"], "kind": "checkbox", "value": False, "source": "profile"},
+               {"key": keys["I agr"], "kind": "checkbox", "value": True, "source": "profile"}]
+    page.evaluate("(p) => window.__jobAppFill.fill(p)", {"answers": answers, "unresolved": [], "fields": fields,
+                                                         "resume": None})
+    assert page.is_checked("#c") and page.is_checked("#d")
+    page.close()

@@ -278,3 +278,39 @@ def test_ai_chooses_from_real_options_only(engine):
     assert engine.ai_choose(f) is None                       # the profile doesn't settle it: you answer
     sensitive = Field(key="k", label="PAN card number", kind="select", options=["A", "B"])
     assert engine.ai_choose(sensitive) is None
+
+
+@pytest.mark.parametrize(("raw", "clean"), [
+    ("What interests you about working for this company?* This question is required",
+     "What interests you about working for this company?"),
+    ("What is your proficiency in PyTorch and Python?* -", "What is your proficiency in PyTorch and Python?"),
+    ("Phone number * Please enter a valid phone number", "Phone number"),
+    ("Cover letter This field is required.", "Cover letter"),
+    ("First name", "First name"),
+])
+def test_site_validation_messages_are_not_part_of_the_question(raw, clean):
+    assert Field(key="k", label=raw, kind="text").clean_label == clean
+
+
+def test_why_this_company_is_written_by_ai_and_never_reused(engine, session):
+    from app import tracker
+
+    engine.writer = _FakeWriter()
+    label = "What interests you about working for this company?* This question is required"
+    q = tracker.record_question(session, "What interests you about working for this company?")
+    tracker.answer_question(session, q, "I love Artha Labs")   # an old answer written for one company
+    assert ask(engine, label, "textarea").startswith("I am")    # the AI writes it fresh for this company
+
+
+
+@pytest.mark.parametrize(("location", "india", "ticked"), [
+    ("Bangalore, India", True, False), ("San Francisco, CA", False, True), ("London, UK", False, True)])
+def test_sponsorship_tick_box_is_truthful(session, location, india, ticked):
+    from app.profile import load_profile_with_raw
+    from tests.conftest import FIXTURE_PROFILE
+
+    p, raw = load_profile_with_raw(FIXTURE_PROFILE)
+    e = AnswerEngine(p, raw, session, JobContext("X", "SWE Intern", location, "", "internship", india))
+    label = ("Will you require company sponsorship now or in the future to maintain or extend your current work "
+             "authorization status? — on")
+    assert ask(e, label, "checkbox") is ticked

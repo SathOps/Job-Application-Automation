@@ -100,7 +100,7 @@ export default function Profile() {
 
         <Card title="How it behaves">
           <dl className="-my-2.5 divide-y divide-line">
-            <Field label="Submitting">Never: the app fills forms in Chrome and leaves them open; you press Submit</Field>
+            <Field label="Submitting">{s.submitting === "safe" ? "Automatic on Greenhouse, Lever and Ashby (no account) when every answer is from your profile or saved answers; anything with AI-written answers, a CAPTCHA or a missing answer is left open in Chrome for you" : "Never: the app fills forms in Chrome and leaves them open; you press Submit"}</Field>
             <Field label="Fills forms on"><Chips items={["Greenhouse", "Lever", "Ashby"]} /></Field>
             <Field label="Job boards & account sites">You apply with the Chrome extension's Fill button, in your own Chrome</Field>
             <Field label="New questions">{s.pause_on_new_questions ? "Pause and ask you" : "Answered by the AI"}</Field>

@@ -47,7 +47,13 @@ NOT_EMPLOYED = re.compile(r"\bnot (currently )?(employed|working)\b|\bcurrently 
 # Boxes the AI writer must never fill: site warnings and search boxes always; place boxes ("Primary location")
 # unless the label is a real question. Wellfound's "Your primary location is too broad" sits right above its
 # location box and was read as the question.
-NO_AI = re.compile(r"too broad|more specific|is required|invalid|enter a valid|^search\b|type to search", re.I)
+NO_AI = re.compile(r"too broad|more specific|^search\b|type to search", re.I)
+# Sponsorship / visa: the answer depends on the job's country (profile work_authorization), never a saved answer
+WORK_AUTH = re.compile(r"sponsor|\bvisa\b", re.I)
+# Written for one company ("What interests you about working for this company?"): never saved and reused elsewhere
+COMPANY_SPECIFIC = re.compile(r"this company|our company|about us\b|join us|work(ing)? (for|at|with) (us|this)|"
+                              r"interests? you about|piques|your interest in|why (do you want|are you interested|would you like)|why .{0,40}\?\s*$|"
+                              r"excites you|drawn to|cover letter|our (mission|product|team)", re.I)
 NO_AI_PLACE = re.compile(r"\b(location|city|town|address|pin ?code|zip|search)\b", re.I)
 QUESTIONISH = re.compile(r"\b(why|how|describe|tell|explain|what|share|walk us)\b|\?", re.I)
 # "GPA (out of 4.0)", "GPA on a 4-point scale", "GPA/4": US-style forms want your CGPA converted to a 4.0 scale
@@ -113,6 +119,41 @@ class AnswerEngine:
         self.has_scale_box = False
         self.section_level: dict[str, str] = {}
 
+    CORE_SKILLS = ["Python", "Machine Learning", "Deep Learning", "Artificial Intelligence", "Generative AI", "LLM",
+                   "Data Science", "Data Structures", "Algorithms"]  # true for you, though not listed as tools
+
+    def _skills_for_job(self) -> list[str]:
+        """Your real skills (profile), the ones this job's description asks for first, then your strongest."""
+        sk = self.raw.get("skills") or {}
+        langs = sk.get("languages") or {}
+        design = (self.job.role_family or "") in ("graphic_designer", "ui_ux_designer")
+        groups = (["design"] if design else []) + ["ai_ml", "backend_data", "frontend", "tools", "fundamentals"]
+        pool = [*langs.get("strong", []), *self.CORE_SKILLS, *langs.get("comfortable", [])]
+        for g in groups:
+            pool += [x for x in (sk.get(g) or []) if isinstance(x, str)]
+        if design:
+            pool = [x for x in (sk.get("design") or []) if isinstance(x, str)] + pool
+        names: list[str] = []
+        for x in pool:  # "TensorFlow/Keras" -> both; "Data Structures & Algorithms (200+ …)" -> plain names
+            x = re.sub(r"\s*\(.*?\)", "", x).strip()
+            parts = re.split(r"\s*/\s*", x) if x == "TensorFlow/Keras" else re.split(r"\s+&\s+", x)
+            names += [p for p in parts if p]
+        seen, uniq = set(), []
+        for n in names:
+            if n.lower() not in seen:
+                seen.add(n.lower())
+                uniq.append(n)
+        text = f"{self.job.title} {self.job.description}".lower()
+        asked = [n for n in uniq if len(n) > 1 and  # "R" / "C" alone would match "R&D", "C-suite"
+                 re.search(rf"(?<![a-z0-9]){re.escape(n.lower())}(?![a-z0-9+#&-])", text)]
+        return list(dict.fromkeys(asked + uniq))[:20]
+
+    def _college(self) -> tuple[str, str, str]:
+        """Your college from the profile: ("X University", "X", the full name), e.g. from "X University, City (…)"."""
+        full = str(self.edu.get("institution") or "").strip()
+        short = full.split(",")[0].split("(")[0].strip()
+        return short, (short.split()[0] if short else ""), full
+
     def ai_choose(self, f: Field) -> Answer | None:
         """No saved answer or profile rule fits this list's real options: let the AI pick what's true for you."""
         label = f.clean_label
@@ -174,7 +215,9 @@ class AnswerEngine:
             return Answer(True, "profile", "You're a student, not currently employed")
         if self.not_employed_box and f.kind != "checkbox" and CURRENT_JOB.search(label):
             return Answer("SKIP", "profile", "Left blank: you ticked 'not currently employed'")
-        banked = tracker.known_answer(self.session, label)
+        # per-company essays and per-country visa questions are never answered from one saved answer
+        banked = None if COMPANY_SPECIFIC.search(label) or WORK_AUTH.search(label) else \
+            tracker.known_answer(self.session, label)
         if banked is not None:
             return Answer(banked, "answer_bank")
         rule = self._rules(f, label)
@@ -279,6 +322,30 @@ class AnswerEngine:
                 return code
         return None
 
+    def _job_country(self, label: str) -> str:
+        """The country the question (or else the job) is about: "India", "United States" or "other"."""
+        from app.filters import country_of
+
+        c = self._country_in(label)
+        if c:
+            return {"india": "India", "us": "United States"}.get(c, "other")
+        return country_of(self.job.location) if self.job.location else ("India" if self.job.is_india else "other")
+
+    def _needs_auth(self, label: str) -> bool:
+        """Sponsorship questions use needs_sponsorship; plain visa questions use needs_visa (profile, by country).
+        US (your answer, 2026-11-28): no company sponsorship needed, but a visa is."""
+        from app.filters import needs_sponsorship, needs_visa
+
+        country = self._job_country(label)
+        if re.search(r"sponsor", label, re.I):
+            return needs_sponsorship(self.p, country)
+        return needs_visa(self.p, country)
+
+    def _auth_note(self, label: str, needs: bool) -> str:
+        country = self._job_country(label)
+        kind = "sponsorship" if re.search(r"sponsor", label, re.I) else "a visa"
+        return f"{'Needs' if needs else 'No'} {kind} for {country if country != 'other' else 'this country'} (your profile)"
+
     def _authorized(self, label: str) -> bool:
         c = self._country_in(label)
         return c == "india" if c else self.job.is_india
@@ -308,6 +375,13 @@ class AnswerEngine:
 
         # --- consent / single checkboxes
         if f.kind == "checkbox":
+            # "Will you require company sponsorship…? — on": a tick box is a yes/no. Before the consent rule, which
+            # read "authorization" as "authorize" and always left it unticked. Truthful: no for India, yes abroad.
+            if re.search(r"sponsor|visa", L):
+                needs = self._needs_auth(L)
+                return P(needs, self._auth_note(L, needs))
+            if re.search(r"(are you|i am) (legally )?(authori[sz]ed|eligible|permitted) to work", L):
+                return P(bool(self._authorized(L)))
             if re.search(r"future|newsletter|marketing|talent (community|pool)|text message|sms|whatsapp updates", L):
                 return P(False, "Optional marketing opt-in: left unticked")
             if re.search(r"agree|consent|acknowledge|privacy|terms|policy|certify|confirm|accurate|gdpr|authori[sz]e", L):
@@ -320,7 +394,8 @@ class AnswerEngine:
         if f.id and re.search(r"^(school|degree|discipline|start-(year|month)|end-(year|month))--\d+$", f.id):
             base = f.id.split("--")[0]
             if base == "school":
-                return P({"type": "Example", "want": ["Example University", "Example", "Example University"], "fallback": "Other"})
+                short, core, full = self._college()
+                return P({"type": core, "want": [short, core, full], "fallback": "Other"}) if short else None
             if base == "degree":
                 return P(["Bachelor's Degree", "Bachelor of Technology", "B.Tech", "Bachelor", "Bachelor of Engineering"])
             if base == "discipline":
@@ -486,8 +561,8 @@ class AnswerEngine:
 
         # --- work authorization, visa, relocation, office
         if re.search(r"sponsor|visa", L):
-            needs = not self._authorized(L) if self._country_in(L) else not self.job.is_india
-            return P("Yes" if needs else "No", "Needs a visa outside India" if needs else None)
+            needs = self._needs_auth(L)
+            return P("Yes" if needs else "No", self._auth_note(L, needs))
         if re.search(r"authori[sz]ed to work|work authori[sz]ation|eligible to work|legally (permitted|allowed|able)|"
                      r"right to work|permit(ted)? to work", L):
             ok = self._authorized(L)
@@ -531,8 +606,10 @@ class AnswerEngine:
 
         # --- education
         if re.search(r"^(school|university|college|institution|institute)( name)?$|name of (your )?(school|university|college)", L):
-            name = "Example University"
-            return P({"type": "Example", "want": ["Example", name]}) if f.kind == "combobox" else P(name)
+            short, core, full = self._college()
+            if not short:
+                return None
+            return P({"type": core, "want": [core, short, full]}) if f.kind == "combobox" else P(short)
         if re.search(r"education (type|category)|type of (education|qualification|degree)|qualification (type|level)|"
                      r"course (type|level)|^level of (study|education)", L):
             return P(["Under Graduate", "Undergraduate", "UG", "Graduation", "Bachelor's Degree", "Bachelor's", "Bachelor"])
@@ -564,12 +641,9 @@ class AnswerEngine:
             return P(["Full-Time", "Full Time", "Full-time", "Regular", "Full time (regular)"])
         if short and re.search(r"^(primary |key |top |technical |core |your )?skills?( set)?$|skills you have|"
                                r"technical skills|key skills|primary skills", L):
-            skills = ["Python", "Machine Learning", "Deep Learning", "Artificial Intelligence", "Generative AI", "RAG",
-                      "LLM", "Agentic AI", "PyTorch", "TensorFlow", "scikit-learn", "LangChain", "SQL", "FastAPI",
-                      "Prompt Engineering", "React", "Java", "Data Science", "OOP", "Data Structures"]
+            skills = self._skills_for_job()
             if f.kind in ("text", "textarea"):
-                return P("Python, Machine Learning, Deep Learning, Generative AI (LLMs, RAG, Agentic AI), PyTorch, "
-                         "TensorFlow, scikit-learn, LangChain, SQL, FastAPI, React")
+                return P(", ".join(skills[:12]))
             if f.kind == "checkbox_group":
                 return P(skills)
             return P({"type": None, "want": skills, "multi": True})
@@ -628,7 +702,8 @@ class AnswerEngine:
 
         # --- current role / experience level
         if re.search(r"current (company|employer|organi[sz]ation)|^org$|^current workplace", L):
-            return P("Student, Example University (final year)")
+            short = self._college()[0]
+            return P(f"Student, {short} (final year)" if short else "Student (final year)")
         if re.search(r"(primary|desired|preferred|target|ideal|interested) (job )?(roles?|positions?|job titles?)|"
                      r"roles? (you('re| are) )?interested|interested in (which|what) roles?|"
                      r"(what|which) (kind of |type of )?(roles?|positions?) (are you|do you want)", L):

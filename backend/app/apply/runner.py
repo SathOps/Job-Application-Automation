@@ -1,4 +1,7 @@
-"""The form filler: opens queued applications in a Chrome window and fills them in. It NEVER submits.
+"""The form filler: opens queued applications in a Chrome window and fills them in.
+
+Auto-submit (on since 2026-11-28, settings.submitting: safe) lives in app/apply/submit.py: on no-login career sites,
+forms answered entirely from your profile / saved answers are submitted there; everything else is left for you.
 
 For each queued application it uploads the resume, fills every field it can (answer bank → profile → Gemini),
 saves a screenshot and the answers it used, and leaves the filled form open in its own tab. You check each
@@ -8,7 +11,7 @@ tab and press Submit yourself. While the window is open the app watches the tabs
 A form with a question you haven't answered before is closed and paused until you answer it on the
 Questions page; a site the app can't fill yet is handed to you.
 
-There is deliberately no code here that clicks a submit button.
+There is deliberately no code HERE that clicks anything: submit.py is the only place a Submit button is pressed.
 """
 
 from __future__ import annotations
@@ -24,13 +27,14 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app import tracker
 from app.apply import platforms
+from app.apply import submit as autosubmit
 from app.apply.answers import AnswerEngine, AnswerWriter, JobContext
 from app.apply.fill import fill_field
 from app.apply.formscan import Field, scan
 from app.config import Settings
 from app.filters import INDIA
 from app.matcher import gemini_settings
-from app.models import AppSetting, AppStatus, Application, ApplyRun, FilledAnswer, Job, utcnow
+from app.models import AppSetting, AppStatus, Application, ApplyRun, FilledAnswer, Job, SubmitMode, utcnow
 from app.profile import Profile, load_profile_with_raw
 
 log = logging.getLogger(__name__)
@@ -56,6 +60,7 @@ def set_setting(session: Session, key: str, value: str) -> None:
 
 class Outcome:
     FILLED = "filled"    # left open for you to submit
+    SUBMITTED = "submitted"  # auto-submitted (no-login site, no AI answers) and confirmed by the site
     PAUSED = "paused"    # waiting on your answers, or a site the app can't fill
     FAILED = "failed"
 
@@ -179,6 +184,22 @@ def process_application(ctx: ApplyContext, browser, app: Application):  # noqa: 
         msg = f"Filled {filled} fields in Chrome: check the tab and press Submit yourself"
         if resume is None:
             msg += " (attach your resume first: it isn't in resumes/ yet)"
+        if autosubmit.enabled(ctx.profile.settings.submitting):
+            held = autosubmit.why_not(job.source, rows, resume)
+            if held is None:
+                ok, what = autosubmit.submit(page, job.source)
+                if ok:
+                    page.screenshot(path=str(ctx.shots / f"app-{app.id}-submitted.png"), full_page=True)
+                    app.submit_mode = SubmitMode.AUTO
+                    tracker.set_status(s, app, AppStatus.SUBMITTED, what)
+                    return Outcome.SUBMITTED, None
+                msg += f". Auto-submit stopped: {what}"
+                try:  # what the page showed, so a missed confirmation can be looked at later
+                    page.screenshot(path=str(ctx.shots / f"app-{app.id}-after-submit.png"), full_page=True)
+                except Exception:  # noqa: BLE001
+                    pass
+            else:
+                msg += f". Not auto-submitted: {held}"
         tracker.set_status(s, app, AppStatus.READY_TO_SUBMIT, msg)
         keep_open = True
         return Outcome.FILLED, page
@@ -306,7 +327,9 @@ def run_apply(factory: sessionmaker[Session], settings: Settings, *, run_id: int
                 if ctx.stalled.is_set():
                     break
                 run.processed += 1
-                if outcome == Outcome.FILLED:
+                if outcome == Outcome.SUBMITTED:
+                    run.submitted += 1
+                elif outcome == Outcome.FILLED:
                     run.practiced += 1  # column reused: forms filled and left open for you
                     open_pages[app.id] = page
                 elif outcome == Outcome.PAUSED:
@@ -324,10 +347,12 @@ def run_apply(factory: sessionmaker[Session], settings: Settings, *, run_id: int
                 # Always a visible window: you're the one who reviews and submits.
                 with browser_session(settings.data_dir / "browser-profile", headless=False) as br:
                     work(br)
-        if run.practiced or run.paused:
+        if run.practiced or run.paused or run.submitted:
             from app.notify import notify
 
             parts = []
+            if run.submitted:
+                parts.append(f"{run.submitted} application{'s' if run.submitted != 1 else ''} submitted automatically")
             if run.practiced:
                 parts.append(f"{run.practiced} form{'s' if run.practiced != 1 else ''} filled: check and submit them")
             if run.paused:

@@ -10,7 +10,7 @@ and tracks every reply, all on your Mac.**
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
 ![React](https://img.shields.io/badge/React-Vite-61DAFB?logo=react&logoColor=black)
 ![Gemini](https://img.shields.io/badge/Gemini-free_tier-8E75B2?logo=googlegemini&logoColor=white)
-![Never submits](https://img.shields.io/badge/auto--submit-never-E5484D)
+![Safe auto-submit](https://img.shields.io/badge/auto--submit-no--login%20sites%20only-F5A623)
 
 [Run it](#run-it) · [Dashboard](#dashboard) · [How it works](#how-it-works) · [Inbox tracking](#inbox-tracking) · [Setup](#setup) · [Files](#files)
 
@@ -42,7 +42,7 @@ The dashboard opens by itself at **<http://localhost:8000>**. Needs `uv` and Nod
 
 | | |
 |---|---|
-| **You always press Submit** | The app fills forms and leaves them open. Neither the app nor the Chrome extension has any code that submits a form. |
+| **Submits only the safe ones** | With `settings.submitting: safe`, the app submits on Greenhouse, Lever and Ashby (no account, so nothing to get banned) only when every answer came from your profile or saved answers, and only counts it once the site confirms. Forms with AI-written answers, a CAPTCHA, an error or a missing answer stay open in Chrome for you. The Chrome extension (job boards, logged-in sites) never submits. `never` turns auto-submit off. |
 | **Private stays private** | Fields under `private:` in `profile.yaml` (email, phone, address, date of birth, marks, diversity answers…) are typed into forms locally and stripped from anything sent to the AI. The *Profile* page shows exactly what the AI sees. |
 | **Gmail is read-only** | Nothing is ever marked read, moved, labelled or deleted, and no email content goes to the AI. |
 | **Ask once, reuse forever** | A question you haven't answered before pauses that application and shows up under *Questions*. Answer it once and every paused application continues. |
@@ -107,7 +107,7 @@ flowchart LR
 
 > [!WARNING]
 > **Job boards and their terms.** LinkedIn and some other boards don't allow automated access, even to public pages.
-> This project keeps it minimal (public pages only, never logged in, few paced requests, never submits), but you are
+> This project keeps it minimal (public pages only, never logged in, few paced requests, never submits on job boards), but you are
 > responsible for how you use it. Turn a board off in `profile.yaml` if you'd rather not search it.
 
 <a id="inbox-tracking"></a>

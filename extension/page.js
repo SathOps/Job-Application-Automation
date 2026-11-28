@@ -98,6 +98,13 @@
     return el.placeholder || el.name || "";
   }
 
+  // A label of its own (not just its placeholder / "Search…" aria-label): a question, not a dropdown's filter box
+  function ownLabel(el) {
+    const l = labelFor(el);
+    const ph = `${el.placeholder || ""}|${el.getAttribute("aria-label") || ""}|${el.name || ""}`.toLowerCase();
+    return !!l && !ph.split("|").includes(l.toLowerCase()) && !/^search\b/i.test(l);
+  }
+
   function groupLabel(el) {
     const fs = el.closest("fieldset");
     if (fs) {
@@ -146,15 +153,17 @@
     for (const el of deepAll(root, "input, textarea, select")) {
       const type = (el.type || el.tagName).toLowerCase();
       if (["hidden", "submit", "button", "image", "reset", "search", "password"].includes(type)) continue;
-      // search boxes inside dropdowns (e.g. the phone country picker, a skills picker's filter box): they belong to
-      // the dropdown, not a question, so nothing is ever typed into them on their own
-      if (/^search\b/i.test(el.getAttribute("aria-label") || el.placeholder || "")) continue;
-      if (el.getAttribute("role") !== "combobox" && (
-          /\bsearch|type to (search|filter)|^filter\b/i.test(`${el.getAttribute("aria-label") || ""} ${el.placeholder || ""}`) ||
-          /search/i.test(typeof el.className === "string" ? el.className : "") ||
-          el.closest('[role="listbox"], [role="menu"], [class*="dropdown-menu" i], [class*="select-menu" i], ' +
-                     '[class*="menu-list" i], [class*="multiselect__content" i], [class*="search-box" i], ' +
-                     '[class*="searchbox" i], [class*="select-search" i]'))) continue;
+      // search boxes INSIDE a dropdown's popup (the phone country picker's filter, a list's filter box) belong to
+      // that dropdown, not to a question: skipped. A search box with its own question label ("Skills: Search and
+      // add your skills") IS the question: it's kept and filled like a multi-pick dropdown.
+      const searchy = el.getAttribute("role") !== "combobox" && (
+        /\bsearch|type to (search|filter)|^filter\b/i.test(`${el.getAttribute("aria-label") || ""} ${el.placeholder || ""}`) ||
+        /search/i.test(typeof el.className === "string" ? el.className : ""));
+      const inPopup = !!el.closest('[role="listbox"], [role="menu"], [role="dialog"] [role="listbox"], [class*="dropdown-menu" i], ' +
+        '[class*="select-menu" i], [class*="menu-list" i], [class*="multiselect__content" i], [class*="search-box" i], ' +
+        '[class*="searchbox" i], [class*="select-search" i]');
+      if (inPopup && el.getAttribute("role") !== "combobox") continue;
+      if (searchy && !ownLabel(el)) continue;
       if (hosts(el).some((h) => /apply-with-resume|autofill/i.test(h.getAttribute("data-test") || ""))) continue;
       if (el.id && (el.id.startsWith("iti-") || el.id.startsWith("g-recaptcha"))) continue;
       if (el.name && /recaptcha|captcha|csrf|token/i.test(el.name)) continue;
@@ -171,7 +180,7 @@
         label = /cover/i.test(hosts(el).map((h) => h.getAttribute("data-test") || "").join(" ")) ? "Cover letter" : "Resume";
       }
       // typeahead boxes (Wellfound's location, city / school pickers) are dropdowns too: type, then pick a suggestion
-      const combo = el.getAttribute("role") === "combobox" || hostAttr(el, "ariarole") === "combobox" ||
+      const combo = searchy || el.getAttribute("role") === "combobox" || hostAttr(el, "ariarole") === "combobox" ||
         (el.tagName === "INPUT" && (/^(list|both)$/i.test(el.getAttribute("aria-autocomplete") || "") ||
           el.getAttribute("aria-haspopup") === "listbox" || /^react-select-/.test(el.id || "")));
       out.push({
@@ -183,7 +192,7 @@
           ? [...el.options].map((o) => o.text.trim()).filter((t) => t && !/^(select|choose|please select|--)/i.test(t)) : [],
         maxlength: el.maxLength > 0 ? el.maxLength : null,
         section: sectionOf(el),
-        current: el.tagName === "SELECT" ? (el.selectedIndex > 0 ? el.options[el.selectedIndex].text.trim() : "")
+        current: el.tagName === "SELECT" ? (el.selectedIndex > 0 ? el.options[el.selectedIndex].text.trim().slice(0, 200) : "")
           : type === "file" ? "" : (el.value || "").slice(0, 80),
         filled: type === "file" ? !!el.files?.length
           : el.tagName === "SELECT" ? el.selectedIndex > 0
@@ -199,7 +208,7 @@
         kind: single ? "checkbox" : first.type === "radio" ? "radio" : "checkbox_group",
         required: els.some((e) => isRequired(e, label)),
         options: single ? [] : els.map(optionLabel), option_keys: els.map(mark), maxlength: null,
-        section: sectionOf(first), current: els.filter((e) => e.checked).map(optionLabel).join("; "),
+        section: sectionOf(first), current: els.filter((e) => e.checked).map(optionLabel).join("; ").slice(0, 200),
         filled: els.some((e) => e.checked),
       });
     }
@@ -332,16 +341,25 @@
   // Multi-select lists (skills): keep choosing listed options that match, best first, up to 6 in all.
   async function pickMore(el, wants, picked) {
     const done = new Set(picked.map(norm));
+    const fresh = (o) => !done.has(norm(txt(o))) && o.getAttribute("aria-selected") !== "true";
     for (const w of wants) {
-      if (done.size >= 6) break;
+      if (done.size >= 10) break;
+      if ([...done].some((d) => d === w || d.startsWith(`${w} `))) continue;
       await sleep(200);
       let opts = optionsFor(el);
       if (!opts.length) { el.click(); await sleep(250); opts = optionsFor(el); }  // some lists close after each pick
-      opts = opts.filter((o) => !done.has(norm(txt(o))) && o.getAttribute("aria-selected") !== "true");
-      const pick = bestOption(opts, [w]);
-      if (!pick) continue;
-      done.add(norm(txt(pick)));
-      pick.click();
+      let pick = bestOption(opts.filter(fresh), [w]);
+      if (!pick) {
+        // search-as-you-type pickers ("Search and add your skills"): type this one and wait for its suggestions
+        el.focus();
+        setNative(el, w, false);
+        for (let i = 0; i < 8 && !pick; i++) {
+          await sleep(250);
+          pick = bestOption(optionsFor(el).filter(fresh), [w]);
+        }
+      }
+      if (pick) { done.add(norm(txt(pick))); pick.click(); await sleep(200); }
+      if (el.value) setNative(el, "", false);  // never leave a half-typed search behind
     }
     el.blur();
     return [...done].join(", ");
@@ -383,7 +401,9 @@
           el.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
           filled++;
         } else if (a.kind === "checkbox") {
-          if (el.checked !== !!a.value) el.click();
+          // only ever ticks: a box you (or the site) already ticked is never unticked (an "optional, leave it" answer
+          // once unticked Unstop's consent box)
+          if (a.value && !el.checked) el.click();
           filled++;
         } else if (a.kind === "radio" || a.kind === "checkbox_group") {
           if (f.filled) { kept++; continue; }

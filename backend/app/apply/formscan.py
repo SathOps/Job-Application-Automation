@@ -135,8 +135,26 @@ class Field:
 
     @property
     def clean_label(self) -> str:
-        label = self.label.replace("✱", "").rstrip(" *").strip()
+        label = strip_noise(self.label)
         return re.sub(r"^(q(uestion)?\s*)?\d{1,2}\s*[.):-]\s+", "", label, flags=re.I)  # "6. What is your Gender?"
+
+
+# Site validation messages that end up inside a question's label once you've pressed Submit/Next
+# ("What interests you about working for this company?* This question is required")
+NOISE = re.compile(r"\s*(this (question|field) is required|(this )?(field )?is required|required field|"
+                   r"please (enter|select|fill|choose|provide)[^.?!]{0,60}|enter a valid [^.?!]{0,40}|"
+                   r"invalid (value|input|entry)|can'?t be (blank|empty)|must not be (blank|empty))[.!]?\s*$", re.I)
+
+
+def strip_noise(label: str) -> str:
+    """The question itself: no required-marks, trailing dashes, or validation messages tacked on by the site."""
+    label = (label or "").replace("✱", "").strip()
+    for _ in range(3):
+        before = label
+        label = NOISE.sub("", label).rstrip(" *-–:").strip()
+        if label == before:
+            break
+    return label
 
 
 def scan(page) -> list[Field]:  # noqa: ANN001  (playwright Page)

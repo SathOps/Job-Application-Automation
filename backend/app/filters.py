@@ -85,6 +85,40 @@ def avoided_city(location: str, profile: Profile) -> str | None:
         return city
     return None
 
+# Where a job is, for work-authorization answers (only the countries your profile names separately need this)
+US_LOCATION = re.compile(
+    r"united states|\busa\b|\bu\.s\.|\bus\b(?!-)|america|new york|san francisco|bay area|seattle|boston|austin|"
+    r"los angeles|chicago|denver|atlanta|washington,? d\.?c|silicon valley|palo alto|mountain view|sunnyvale|"
+    r", (al|ak|az|ar|ca|co|ct|de|fl|ga|hi|id|il|in|ia|ks|ky|la|me|md|ma|mi|mn|ms|mo|mt|ne|nv|nh|nj|nm|ny|nc|nd|oh|ok|"
+    r"or|pa|ri|sc|sd|tn|tx|ut|vt|va|wa|wv|wi|wy)\b", re.I)
+
+
+def country_of(location: str) -> str:
+    """"India", "United States" or "other" (what the profile's work_authorization answers are keyed by)."""
+    loc = location or ""
+    if INDIA.search(loc):
+        return "India"
+    if US_LOCATION.search(loc):
+        return "United States"
+    return "other"
+
+
+def _auth_flag(profile, key: str, country: str, default: bool) -> bool:  # noqa: ANN001
+    wa = getattr(profile, "work_authorization", None) or {}
+    table = (wa.get(key) if isinstance(wa, dict) else None) or {}
+    if country in table:
+        return bool(table[country])
+    return bool(table.get("other_countries", default)) if country != "India" else False
+
+
+def needs_sponsorship(profile, country: str) -> bool:  # noqa: ANN001
+    return _auth_flag(profile, "needs_sponsorship", country, True)
+
+
+def needs_visa(profile, country: str) -> bool:  # noqa: ANN001
+    return _auth_flag(profile, "needs_visa", country, True)
+
+
 NO_SPONSOR = re.compile(
     r"(?:not|unable to|cannot|can't|won't|will not|do not|does not)\s+(?:be able to\s+)?(?:provide\s+|offer\s+)?"
     r"(?:visa\s+)?sponsor|no (?:visa )?sponsorship|without (?:the need for )?(?:visa |employer )?sponsorship|"
@@ -261,7 +295,7 @@ def check_full(title: str, location: str, remote: bool, description: str, compen
         # tend to be the ones that sponsor visas. Plain "Software Engineer" abroad is almost never that.
         if v.job_type == JobType.FULL_TIME and not v.entry_signal:
             return Verdict(False, "Abroad and not a graduate / entry-level program", job_type=v.job_type)
-        if NO_SPONSOR.search(desc):
+        if NO_SPONSOR.search(desc) and needs_sponsorship(profile, country_of(location)):
             return Verdict(False, "Abroad and the posting can't sponsor a visa", job_type=v.job_type)
         if v.job_type == JobType.INTERNSHIP and FOREIGN_STUDENT.search(desc):
             return Verdict(False, "Only for students enrolled at universities in that country", job_type=v.job_type)

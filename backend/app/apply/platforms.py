@@ -23,7 +23,8 @@ class Platform:
 
 PLATFORMS = {
     "greenhouse": Platform("greenhouse", "#first_name, input[name='job_application[first_name]']"),
-    "lever": Platform("lever", "input[name=name]"),
+    # Lever is NOT here: it rejects forms sent from an automated browser ("There was an error verifying your
+    # application"), even after you solve its CAPTCHA. Lever jobs open in your own Chrome via the extension.
     "ashby": Platform("ashby", "#_systemfield_name, input[name=_systemfield_name]"),
 }
 

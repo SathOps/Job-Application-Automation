@@ -12,6 +12,7 @@ identity:
 
 education:
   - degree: B.Tech
+    institution: "Example University, Test City"
     registration_no: "SECRET-REG"
     cgpa: 8.0
 
