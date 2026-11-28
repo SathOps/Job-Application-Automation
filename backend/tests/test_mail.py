@@ -361,7 +361,10 @@ def test_gmail_reader_is_read_only_and_skips_known():
 
 def test_check_inbox_end_to_end(session, profile, sent):
     app = _app(session, profile, status=AppStatus.SUBMITTED)
-    fake = FakeImap({b"1": _raw("Acme coding challenge", "Please complete the HackerRank test.", "<c@x>")})
+    from datetime import datetime, timezone
+    from email.utils import format_datetime
+    today = format_datetime(datetime.now(timezone.utc))  # emails from before the application are ignored
+    fake = FakeImap({b"1": _raw("Acme coding challenge", "Please complete the HackerRank test.", "<c@x>", today)})
     stats = sync.check_inbox(session, profile, reader=GmailReader("me", "pw", imap_factory=lambda: fake))
     assert stats["updated"] == 1 and app.status == AppStatus.INTERVIEW
     events = session.scalars(select(ApplicationEvent).where(ApplicationEvent.application_id == app.id)).all()

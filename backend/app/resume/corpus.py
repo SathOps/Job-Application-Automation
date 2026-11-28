@@ -95,7 +95,8 @@ TITLE_RULES: list[tuple[str, re.Pattern[str]]] = [(f, re.compile(rx, re.I)) for 
                              r"\breact\b|ui engineer"),
     ("data_scientist", r"data scien|data analy|analytics (engineer|intern|analyst)|business analy|"
                        r"\bbi (analyst|developer)|business intelligence"),
-    ("agentic_ai_engineer", r"\bagent(ic|s)?\b|\bllms?\b|gen ?ai|generative ai|applied ai|\bai engineer|\brag\b"),
+    ("agentic_ai_engineer", r"\bagent(ic|s)?\b|multi[- ]agent"),
+    ("ai_engineer", r"\bllms?\b|gen ?ai|generative ai|applied ai|\bai engineer|\bai developer|\brag\b"),
     ("ml_engineer", r"machine learning engineer|\bml engineer|computer vision|ml ?ops|research engineer|"
                     r"ml infrastructure"),
     ("ai_ml_engineer", r"(machine learning|\bml\b|\bai\b|artificial intelligence|deep learning|\bnlp\b|"

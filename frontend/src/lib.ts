@@ -50,6 +50,7 @@ export const SOURCE_LABEL: Record<string, string> = {
 
 export const FAMILY_LABEL: Record<string, string> = {
   agentic_ai_engineer: "Agentic AI Engineer",
+  ai_engineer: "AI Engineer",
   ai_ml_engineer: "AI/ML Engineer",
   software_engineer: "Software Engineer",
   ml_engineer: "ML Engineer",

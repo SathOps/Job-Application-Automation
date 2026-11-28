@@ -9,7 +9,7 @@
     ./resume.sh watch                 rebuild and re-check every time profile.yaml is saved
     ./resume.sh html <family>         write the HTML version next to the PDF, to preview layout changes
 
-Role family names: agentic_ai_engineer, ai_ml_engineer, software_engineer, ml_engineer, data_scientist,
+Role family names: agentic_ai_engineer, ai_engineer, ai_ml_engineer, software_engineer, ml_engineer, data_scientist,
 full_stack_developer, graphic_designer, ui_ux_designer, product_executive.
 """
 

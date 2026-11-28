@@ -59,9 +59,15 @@ class Matcher(Protocol):
 
 FAMILY_KEYWORDS: dict[str, dict[str, list[str]]] = {
     "agentic_ai_engineer": {
-        "title": ["agent", "agentic", "llm", "genai", "gen ai", "generative ai", "ai engineer", "applied ai", "rag"],
-        "body": ["agent", "agentic", "langchain", "llamaindex", "rag", "retrieval", "llm", "prompt", "tool calling",
-                 "vector", "embedding", "openai", "gemini", "anthropic", "multi-agent", "autonomous"],
+        "title": ["agent", "agentic", "multi-agent", "autonomous"],
+        "body": ["agent", "agentic", "langchain", "langgraph", "llamaindex", "tool calling", "function calling",
+                 "multi-agent", "autonomous", "mcp", "orchestrat", "llm"],
+    },
+    "ai_engineer": {  # LLM application engineering: "AI Engineer", "Applied AI", "GenAI/LLM Engineer"
+        "title": ["ai engineer", "applied ai", "genai", "gen ai", "generative ai", "llm", "rag", "ai developer",
+                  "ai application"],
+        "body": ["llm", "rag", "retrieval", "prompt", "openai", "gemini", "anthropic", "embedding", "vector",
+                 "fastapi", "evaluation", "fine-tun", "hugging face", "api"],
     },
     "ai_ml_engineer": {
         "title": ["ai", "artificial intelligence", "machine learning", "ml", "deep learning", "nlp", "data scien"],
