@@ -59,8 +59,31 @@ LOCATION_ALIASES = {
     "delhi": r"delhi|gurgaon|gurugram|noida|ncr",
     "pune": r"pune",
     "mumbai": r"mumbai|navi mumbai|thane",
-    "chennai": r"chennai",
+    "chennai": r"chennai|madras",
 }
+# Cities only (no states / "India"), to tell "Chennai, Tamil Nadu, India" from "Chennai | Pune"
+INDIAN_CITY = re.compile(
+    r"bengaluru|bangalore|hyderabad|secunderabad|pune|mumbai|delhi|gurgaon|gurugram|noida|ncr|chennai|madras|"
+    r"kolkata|ahmedabad|kochi|cochin|coimbatore|jaipur|chandigarh|indore|thiruvananthapuram|trivandrum|vizag|"
+    r"visakhapatnam|mysore|mysuru|bhubaneswar|nagpur|lucknow|remote|anywhere|work from home|wfh",
+    re.I,
+)
+
+
+def avoided_city(location: str, profile: Profile) -> str | None:
+    """The city you don't want, if it's the only place this post names ("Chennai" yes; "Chennai / Pune" no)."""
+    for city in profile.targeting.avoid_locations:
+        pattern = LOCATION_ALIASES.get(city.lower(), re.escape(city))
+        if not re.search(pattern, location, re.I):
+            continue
+        rest = re.sub(pattern, " ", location, flags=re.I)
+        for other in profile.targeting.locations:
+            if other.lower() != "abroad" and re.search(LOCATION_ALIASES.get(other.lower(), re.escape(other)), rest, re.I):
+                return None
+        if INDIAN_CITY.search(rest):
+            return None
+        return city
+    return None
 
 NO_SPONSOR = re.compile(
     r"(?:not|unable to|cannot|can't|won't|will not|do not|does not)\s+(?:be able to\s+)?(?:provide\s+|offer\s+)?"
@@ -149,6 +172,9 @@ def check_location(location: str, remote: bool, profile: Profile) -> Verdict:
     loc = location or ""
     is_india = bool(INDIA.search(loc))
     remote = remote or "remote" in loc.lower()
+    city = avoided_city(loc, profile)
+    if city and not remote:
+        return Verdict(False, f"In {city}, a city you don't want", is_india=is_india)
     # Unlisted Indian cities and work-from-anywhere roles rank after your listed cities but before Abroad.
     other = prefs.index("abroad") - 0.5 if "abroad" in prefs else float(n)
     rank: float | None = None

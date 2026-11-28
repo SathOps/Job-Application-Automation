@@ -67,6 +67,26 @@ def test_location_abroad_refused_when_not_in_preferences(profile):
     assert filters.check_location("Hyderabad", False, p).location_score > filters.check_location("Pune", False, p).location_score
 
 
+
+@pytest.mark.parametrize(("location", "remote", "ok"), [
+    ("Chennai", False, False),
+    ("Chennai, Tamil Nadu, India", False, False),
+    ("Chennai, India (India)", False, False),
+    ("Madras", False, False),
+    ("Chennai", True, True),                                            # a remote role just tagged Chennai
+    ("Bangalore, Karnataka, India | Chennai, Tamil Nadu, India", False, True),  # also lists a city you want
+    ("Chennai, Cochin, Hyderabad, Noida, Pune", False, True),
+    ("Chennai / Kolkata", False, True),
+    ("Hyderabad", False, True),
+])
+def test_cities_you_never_want_are_skipped(profile, location, remote, ok):
+    p = profile.model_copy(deep=True)
+    p.targeting.avoid_locations = ["Chennai"]
+    v = filters.check_location(location, remote, p)
+    assert v.ok == ok
+    if not ok:
+        assert "Chennai" in v.reason
+
 @pytest.mark.parametrize(("text", "years"), [
     ("You have 3+ years of experience building APIs.", 3),
     ("Experience: 0-1 years. Strong Python.", 0),

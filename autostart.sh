@@ -35,6 +35,9 @@ case "${1:-status}" in
       echo "printf '\\033]0;Job Applications (keep open)\\007'"
       printf 'export PATH=%q JOBAPP_NO_BROWSER=1\n' "$TOOL_PATH"
       printf 'cd %q || exit 1\n' "$ROOT"
+      # Close windows left over from earlier runs ("[Process completed]" after a restart). Only windows with
+      # nothing running are closed, so this one (and a running app) never is.
+      echo '(sleep 3; osascript -e '"'"'tell application "Terminal" to close (every window whose name contains "Job Applications (keep open)" and busy of selected tab is false)'"'"') >/dev/null 2>&1 &'
       echo 'exec ./run.sh'
     } >"$STARTER"
     chmod +x "$STARTER"
