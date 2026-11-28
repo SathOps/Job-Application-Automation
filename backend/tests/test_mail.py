@@ -540,3 +540,48 @@ def test_mark_read_can_only_add_the_read_flag():
 ])
 def test_offers_need_an_application_subject(subject, body, sender, kind):
     assert classify(mail(subject, body, sender=sender)) == kind
+
+
+
+@pytest.mark.parametrize(("sender", "subject", "body"), [
+    ("Unstop <noreply@unstop.news>", "Applied for internship? Here's your preparation kit.",
+     "Ace your interview with these tips. Practice interview questions now."),
+    ("Unstop <noreply@emails.unstop.com>", "Here's your preparation kit", "Crack your next interview."),
+    ("Careers <hello@news.example.com>", "Interview tips for freshers", "Read how to ace your interview."),
+    ("Team <team@acme.com>", "How to crack your coding interview", "Our masterclass on interviews starts Monday."),
+])
+def test_interview_promotions_are_not_invites(sender, subject, body):
+    assert classify(mail(subject, body, sender=sender)) == "other"
+
+
+def test_a_real_invite_still_counts_from_a_job_site():
+    m = mail("Interview invite from Unstop", "Your interview is scheduled for 3 PM tomorrow. Interview link: https://meet.example",
+             sender="Unstop <noreply@emails.unstop.com>")
+    assert classify(m) == "interview"
+
+
+
+def test_a_security_code_email_is_not_a_test_or_a_submission():
+    m = mail("Security code for your application to HackerRank Careers",
+             "Copy and paste this code into the security code field on your application: X1Y2Z3",
+             sender="Greenhouse <no-reply@us.greenhouse-mail.io>")
+    assert classify(m) == "other"
+
+
+
+def test_a_receipt_explaining_a_possible_no_is_not_a_rejection():
+    m = mail("Exciting News: We have received your Application || AI Researcher Intern ||",
+             "Thank you for applying. Our team will review your profile. If we are unable to proceed with your "
+             "application, we will let you know by email.", sender="HackerRank Careers <careers@hackerrank.com>")
+    assert classify(m) == "received"
+    no = mail("Update on your application", "Unfortunately we are unable to proceed with your application.")
+    assert classify(no) == "rejected"
+
+
+
+def test_a_receipt_from_a_test_platform_company_is_a_receipt():
+    m = mail("Exciting News: We have received your Application || AI Researcher Intern || HackerRank",
+             "Thanks for applying. If shortlisted, our team will reach out.", sender="HackerRank <careers@hackerrank.com>")
+    assert classify(m) == "received"
+    t = mail("Your HackerRank test for the SDE Intern role", "Please complete the coding test within 48 hours.")
+    assert classify(t) == "assessment"

@@ -54,10 +54,10 @@ export function ApplierBar() {
             </>
           ) : (
             <>
-              <p className="font-medium text-ink">The app fills forms in; you always press Submit</p>
+              <p className="font-medium text-ink">The app fills forms; it submits only the safe ones</p>
               <p className="truncate text-xs text-ink-3">
                 <span className="tabular">{s.queued}</span> queued · <span className="tabular">{s.ready_to_submit}</span> filled and waiting for you
-                {last && ` · last run ${relTime(last.finished_at ?? last.started_at)}: ${last.practiced} filled, ${last.submitted} submitted by you, ${last.paused} need you${last.failed ? `, ${last.failed} failed` : ""}`}
+                {last && ` · last run ${relTime(last.finished_at ?? last.started_at)}: ${last.practiced} filled, ${last.submitted} submitted, ${last.paused} need you${last.failed ? `, ${last.failed} failed` : ""}`}
               </p>
               {s.overnight_next && (
                 <p className="mt-0.5 flex items-center gap-1 text-xs text-ink-3">
@@ -86,6 +86,36 @@ export function ApplierBar() {
         </p>
       )}
       {(run.error || stop.error) && <p className="mt-2 text-xs text-critical">{((run.error || stop.error) as Error).message}</p>}
+      {(running || s.ready_to_submit > 0) && <SecurityCodes />}
+    </div>
+  );
+}
+
+/** Codes Greenhouse & co. email you to finish an application. Read live from your inbox, never saved; you paste them. */
+function SecurityCodes() {
+  const q = useQuery({ queryKey: ["security-codes"], queryFn: api.securityCodes, refetchInterval: 15_000 });
+  const codes = q.data?.codes ?? [];
+  if (!codes.length) return null;
+  return (
+    <div className="mt-3 rounded-lg border border-line p-3">
+      <p className="text-xs font-medium text-ink">Security codes from your inbox (last hour)</p>
+      <p className="text-xs text-ink-3">Paste each into its company's tab, then press Submit there.</p>
+      <ul className="mt-2 divide-y divide-line">
+        {codes.map((c) => (
+          <li key={c.company + c.code} className="flex items-center gap-3 py-1.5">
+            <span className="min-w-0 flex-1 truncate text-sm text-ink">{c.company}</span>
+            <code className="tabular select-all rounded bg-accent-soft px-2 py-0.5 font-mono text-sm text-ink">{c.code}</code>
+            <button
+              type="button"
+              className="text-xs text-accent hover:underline"
+              onClick={() => navigator.clipboard?.writeText(c.code)}
+            >
+              Copy
+            </button>
+            <span className="w-16 text-right text-xs text-ink-3">{relTime(c.received_at)}</span>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

@@ -198,6 +198,7 @@ export interface ProfileSummary {
     notifications: string[];
     gmail_status_tracking: boolean;
     pause_on_new_questions: boolean;
+    submitting?: string;
     ai_provider: string;
     ai_tier: string;
   };
@@ -318,6 +319,10 @@ export const api = {
     }),
   queue: () => request<Application[]>("/api/queue"),
   applyStatus: () => request<ApplyStatus>("/api/apply/status"),
+  securityCodes: () =>
+    request<{ codes: { company: string; code: string; received_at: string; subject: string }[]; error?: string }>(
+      "/api/mail/codes",
+    ),
   applySettings: (body: { batch_size?: number }) =>
     request<ApplyStatus>("/api/apply/settings", { method: "PUT", body: JSON.stringify(body) }),
   runApply: (appId?: number) =>

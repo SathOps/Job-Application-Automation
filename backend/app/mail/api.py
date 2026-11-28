@@ -139,3 +139,18 @@ def test_notification(session: Session = Depends(get_session), settings: Setting
                   "Notifications from your Job Applications app are working.", email=True)
     row = session.scalar(select(Notification).order_by(Notification.id.desc()).limit(1))
     return {"sent": sent, "channels": row.channels if row else "", "error": row.error if row else None}
+
+
+@router.get("/codes")
+def security_codes() -> dict:
+    """Codes job sites emailed you in the last hour, read live from your inbox (never saved, never typed in)."""
+    from app.mail.codes import recent_codes
+    from app.mail.imap import GmailReader
+
+    cfg = gmail_settings()
+    if not cfg.get("address") or not cfg.get("password"):
+        return {"codes": [], "error": "Gmail isn't connected"}
+    try:
+        return {"codes": recent_codes(GmailReader(cfg["address"], cfg["password"]))}
+    except Exception as exc:  # noqa: BLE001
+        return {"codes": [], "error": str(exc).splitlines()[0][:200]}

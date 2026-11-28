@@ -91,6 +91,30 @@ class GmailReader:
         self.address, self.password = address, app_password
         self.imap_factory = imap_factory or (lambda: imaplib.IMAP4_SSL(GMAIL_IMAP))
 
+    def search(self, gmail_query: str, limit: int = 30) -> list[Mail]:
+        """Emails matching a Gmail search (read-only, never marked read), oldest first."""
+        conn = self.imap_factory()
+        try:
+            conn.login(self.address, self.password)
+            typ, _ = conn.select("INBOX", readonly=True)  # EXAMINE: read-only
+            if typ != "OK":
+                raise RuntimeError("Couldn't open the inbox")
+            conn.literal = gmail_query.encode()
+            typ, data = conn.uid("SEARCH", "X-GM-RAW")
+            if typ != "OK":
+                raise RuntimeError("Gmail search failed")
+            mails: list[Mail] = []
+            for uid in (data[0] or b"").split()[-limit:]:
+                typ, full = conn.uid("FETCH", uid, "(BODY.PEEK[])")  # PEEK: never marks it as read
+                if typ == "OK" and full and isinstance(full[0], tuple):
+                    mails.append(parse_message(full[0][1]))
+            return mails
+        finally:
+            try:
+                conn.logout()
+            except Exception:  # noqa: BLE001
+                pass
+
     def fetch(self, days: int, known_ids: set[str], limit: int = 300) -> list[Mail]:
         """Job-related emails from the last `days` days that aren't in `known_ids`, oldest first."""
         conn = self.imap_factory()

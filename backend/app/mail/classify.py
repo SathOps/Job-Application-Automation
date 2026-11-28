@@ -22,6 +22,16 @@ NOT_ABOUT_YOU = _rx(r"job alert", r"jobs? (you may be interested|for you|matchin
                     r"daily digest", r"hackathon", r"hackcellence", r"got something (fun|for you)", r"don['’]t miss",
                     r"thanks for filling (in|out) this form", r"tech stack selection", r"campus ambassador")
 MARKETING_SENDER = re.compile(r"^(community_?marketing|marketing|newsletter|news|promo(tions)?|events?|offers?|opportunities|deals)@", re.I)
+# newsletter / marketing domains ("noreply@unstop.news" sent an interview "preparation kit", 2026-11-28)
+MARKETING_DOMAIN = re.compile(r"@([a-z0-9-]+\.)*([a-z0-9-]+\.news|(news|newsletter|newsletters|mailer|marketing|promo|"
+                              r"promotions|campaign|campaigns|digest|updates)\.[a-z0-9.-]+)$", re.I)
+VERIFY_CODE = re.compile(r"security code|verification code|verify your (email|application)|one[- ]time (password|code|pin)|"
+                         r"\botp\b|confirm your email|email verification", re.I)
+# promotions about interviews, not interviews: prep kits, tips, guides, mock tests, masterclasses
+PROMO = re.compile(r"preparation kit|prep kit|interview (tips|prep(aration)?|guide|questions|hacks|tricks)|"
+                   r"how to (crack|ace|prepare|clear)|crack (your|the|any) |cheat ?sheet|masterclass|bootcamp|"
+                   r"mock (test|interview)s?\b.{0,40}(free|join|register|practice)|ebook|e-book|free (guide|kit|resources)|"
+                   r"here'?s your (prep|preparation|guide|kit)|applied for (an? )?(internship|job)s?\?", re.I)
 OFFER = _rx(r"(pleased|happy|delighted|excited) to (extend|offer|make you)", r"offer letter", r"letter of (offer|intent)",
             r"(your|our|this|the) job offer\b(?!s)", r"offer of (employment|internship)", r"we('d| would) like to offer", r"extend(ing)? (you )?an offer",
             r"congratulations.{0,120}\b(selected|offer)\b")
@@ -60,7 +70,10 @@ LIVE = _rx(r"zoom\.us", r"meet\.google", r"google meet", r"teams\.microsoft", r"
 # an actual next step, not just "if you're selected for an interview we'll be in touch"
 INVITE = _rx(r"calendly\.com", r"book a (time|slot)", r"share your availability", r"your availability for",
              r"schedule (a|your|the) (call|chat|conversation|time|meeting|round|interview)", r"invite you (to|for) (an? )?interview",
-             r"invitation (to|for) (an? )?interview")
+             r"invitation (to|for) (an? )?interview", r"(like|love|want|wish) to (set up|schedule|arrange|invite)",
+             r"(are|would) you (be )?available (for|on|to)",
+             r"interview (is )?scheduled (for|on)", r"your interview (is|has been) (scheduled|confirmed|booked)",
+             r"(join|attend) (the|your|an?) (interview|call)( on| at)", r"interview (slot|link|details)")
 
 def is_ai_interview(mail: Mail, head: str | None = None) -> bool:
     """A timed AI / recorded interview you take alone (Internshala's interview invites are these), not a live one."""
@@ -74,11 +87,26 @@ def is_ai_interview(mail: Mail, head: str | None = None) -> bool:
             and RECORDED.search(head) is not None)
 
 
+CONDITIONAL = re.compile(r"\b(if|in case|should|whether|unless|may|might|once|when)\b[^.!?]{0,140}$", re.I)
+
+
+def _only_conditional(rx: re.Pattern[str], text: str) -> bool:
+    """Every match sits in an "if we are unable to proceed…" clause: a receipt explaining what may happen later."""
+    hits = list(rx.finditer(text))
+    return bool(hits) and all(CONDITIONAL.search(text[max(0, m.start() - 160):m.start()]) for m in hits)
+
+
 def classify(mail: Mail) -> str:
     """offer | rejected | assessment | interview | received | other"""
     head = f"{mail.subject}\n{mail.body[:6000]}"
     sender_addr = mail.sender.split("<")[-1].strip(" >").lower()
-    if MARKETING_SENDER.search(sender_addr):
+    if MARKETING_SENDER.search(sender_addr) or MARKETING_DOMAIN.search(sender_addr):
+        return "other"
+    # "Security code for your application to HackerRank": a code you type to FINISH applying, not a test, and not
+    # a sign the application went in (it hasn't yet)
+    if VERIFY_CODE.search(mail.subject):
+        return "other"
+    if PROMO.search(mail.subject) and not INVITE.search(head):
         return "other"
     if NOT_ABOUT_YOU.search(mail.subject) or (NOT_ABOUT_YOU.search(head) and not (
             REJECTED.search(head) or INTERVIEW.search(mail.subject) or RECEIVED.search(mail.subject))):
@@ -87,7 +115,7 @@ def classify(mail: Mail) -> str:
         return "other"
     if OFFER.search(mail.subject) or (OFFER.search(head) and APP_CONTEXT.search(mail.subject)):
         return "offer"
-    if REJECTED.search(head):
+    if REJECTED.search(head) and not (RECEIVED.search(mail.subject) and _only_conditional(REJECTED, head)):
         return "rejected"
     if is_ai_interview(mail, head):
         return "assessment"
@@ -98,6 +126,9 @@ def classify(mail: Mail) -> str:
                 re.search(r"\binterview", head, re.I) or INVITE.search(head)):
             return "received"
         return "interview"
+    # "We have received your application || HackerRank": the company is a test platform, the email is a receipt
+    if RECEIVED.search(mail.subject) and not re.search(r"\b(test|assessment|assignment|challenge|quiz)", mail.subject, re.I):
+        return "interview" if INVITE.search(head) else "received"
     if ASSESSMENT.search(mail.subject):
         return "assessment"
     # "Thank you for applying" receipts often mention interviews or assessments as future steps
@@ -109,7 +140,8 @@ def classify(mail: Mail) -> str:
         return "assessment"
     # an interview mentioned only in the body counts when it's an actual invite, not
     # "if the team is interested they'll reach out to set up an interview"
-    if INTERVIEW.search(head) and (INVITE.search(head) or not RECEIVED.search(head)):
+    # (a body that only TALKS about interviews, like a prep kit, isn't an invite: it needs invite wording)
+    if INTERVIEW.search(head) and INVITE.search(head):
         return "interview"
     if RECEIVED.search(head):
         return "received"
