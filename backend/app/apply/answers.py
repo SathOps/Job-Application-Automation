@@ -316,9 +316,13 @@ class AnswerEngine:
         return None  # e.g. a CGPA box for a school you have a percentage for: left to you
 
     def _country_in(self, label: str) -> str | None:
-        padded = f" {label.lower()} "
+        low = label.lower()
         for name, code in COUNTRIES.items():
-            if name in padded:
+            key = name.strip()
+            if key in ("us", "uk", "eu"):  # "in the US?" yes; "contact us" / "join us" no
+                if re.search(rf"\b(the|in|to|within) {key}\b", low):
+                    return code
+            elif re.search(rf"(?<![a-z]){re.escape(key)}(?![a-z])", low):
                 return code
         return None
 
@@ -367,11 +371,194 @@ class AnswerEngine:
 
     # ------------------------------------------------------------------ rules
 
+    # ------------------------------------------------------------------ generic questions (2026-11-28 sweep)
+    YES = ["Yes", "Yes, I am", "I am", "I confirm", "Confirmed", "I understand", "I agree", "I acknowledge", "True"]
+    NO = ["No", "No, I am not", "I am not", "False"]
+
+    def _yn(self, f: Field, flag: bool | None, note: str | None = None) -> Answer | None:
+        """A yes/no fact, in whatever shape the field takes (tick box, Yes/No list, text)."""
+        if flag is None:
+            return None
+        if f.kind == "checkbox":
+            return Answer(bool(flag), "profile", note)
+        plain = not f.options or any(re.match(r"\s*(yes|no)\b", o, re.I) for o in f.options)
+        if plain:  # a Yes/No question (or options not seen yet): plain Yes / No
+            return Answer("Yes" if flag else "No", "profile", note)
+        return Answer(self.YES if flag else self.NO, "profile", note)  # "Confirmed", "I understand"…
+
+    def _grad_term(self) -> tuple[str, int] | None:
+        month, year = _month_year(self.edu.get("end"))
+        if not year:
+            return None
+        m = MONTHS.index(month) + 1 if month in MONTHS else 5
+        season = "spring" if m <= 5 else "summer" if m <= 8 else "fall"
+        return season, int(year)
+
+    @staticmethod
+    def _range_option(options: list[str], value: float) -> str | None:
+        """The option whose range ("2.8 - 3.0", "3.4 or above", "2.4 or below") holds value."""
+        for o in options:
+            nums = [float(n) for n in re.findall(r"\d+(?:\.\d+)?", o.replace("4.0", "").replace("out of", ""))]
+            low = o.lower()
+            if len(nums) >= 2 and nums[0] <= value <= nums[1] + 0.099:
+                return o
+            if len(nums) == 1 and (("below" in low or "less" in low) and value <= nums[0] or
+                                   ("above" in low or "more" in low or "+" in low) and value >= nums[0]):
+                return o
+        return None
+
+    def _past_orgs(self) -> list[str]:
+        return [str(e.get("organization") or "") for e in (self.raw.get("experience") or []) if isinstance(e, dict)]
+
+    def _generic(self, f: Field, label: str) -> Answer | None:  # noqa: C901, PLR0911, PLR0912
+        """Common screening questions answered from your profile, for tick boxes, lists and text alike."""
+        low = label.lower().strip()
+        q, opt = (low.rsplit(" — ", 1) + [""])[:2] if " — " in low else (low, "")
+        opt = opt.strip(" ?")
+        box_option = f.kind == "checkbox" and opt not in ("", "on")
+        P = lambda v, note=None: Answer(v, "profile", note)  # noqa: E731
+        i, links = self.ident, self.ident.links
+        opts_text = " ".join(f.options).lower()
+
+        # one tick box per option: "What pronouns do you use? — He/him", "Degree Type — Master's"
+        if box_option:
+            if "pronoun" in q:
+                return P(opt.replace(" ", "") == (i.pronouns or "he/him").replace(" ", "").lower())
+            if re.search(r"degree (type|level)|program type|degree.{0,20}pursuing|level of (study|education)", q):
+                return P(bool(re.search(r"bachelor|undergrad|b\.?\s?tech|\bbe\b|\bbs\b", opt)))
+            if re.search(r"which terms?|term\(s\)", q):
+                return P(True, "Available for any term")
+            if re.search(r"locations?.{0,60}(relocat|interested)|relocat.{0,60}locations?", q):
+                return P(True, "Willing to relocate")
+            if re.search(r"still (a )?student", opt + " " + q):
+                return P(True)
+            return None
+        if re.search(r"still (a )?student", q):
+            return self._yn(f, True)
+        if re.search(r"sponsor|\bvisa\b", q):
+            return None  # the country rule handles these
+
+        # work authorization: true only where you're authorized (India); the country is the question's or the job's
+        if re.search(r"(authori[sz]ed|authori[sz]ation|eligible|legally (allowed|permitted|able)|right|permitted) to work|"
+                     r"work authori[sz]ation|lawfully", q):
+            return self._yn(f, self._authorized(q), "Authorized to work in India only")
+        # SMS / text-message updates: optional, declined ("Phone: Yes/No I consent to SMS" too)
+        if re.search(r"\bsms\b|text messages?|text/sms", q + " " + opts_text) and re.search(
+                r"consent|allow|receive|updates|opt|agree|phone", q + " " + opts_text):
+            return self._yn(f, False, "Optional SMS updates: declined")
+        if re.search(r"at least 18|over (the age of )?18|18 years (of age|or older)|of legal (working )?age", q):
+            try:
+                dob = date.fromisoformat(str(self.ident.date_of_birth)) if self.ident.date_of_birth else None
+            except ValueError:
+                dob = None
+            return self._yn(f, None if dob is None else (date.today() - dob).days >= 18 * 365 + 4)
+        if "relative" in q and re.search(r"government|official|politic", q):
+            return None  # about your family: you answer
+        if re.search(r"(are|were) you (a |an )?(current |former )?(government|public) official|employed by the u\.?s\.? "
+                     r"federal government|government official in the last|political appointee", q):
+            return self._yn(f, False)
+        # employee / former employee of this company or its group
+        if re.search(r"(currently|presently) (an? )?employ(ee|ed)|are you a current .{0,40}employee|employee of (a|an|any) |"
+                     r"(have you|ever) (ever )?worked (at|for) .{0,40}(past|before|previously)|worked at .{0,40} in the past", q):
+            orgs = [o.lower() for o in self._past_orgs() if o]
+            hit = any(re.search(rf"\b{re.escape(w)}\b", q) for o in orgs for w in o.replace("(", " ").split() if len(w) > 3)
+            return self._yn(f, hit)
+        if re.search(r"(personal )?relationship with (a |an |any )?(current )?.{0,40}employee", q):
+            return self._yn(f, False)
+
+        # where you'll work: you're willing to relocate and work from any office
+        if re.search(r"currently (based|located|living|reside) in the (united states|us|usa)|reside in the (us|united states)", q):
+            return self._yn(f, False)
+        if re.search(r"(reside|live) (in|within|near).{0,60}(commut|location|distance)|within commut", q) and \
+                not re.search(r"willing|relocat", q):
+            here = (i.city or "").lower()
+            return self._yn(f, bool(here) and here in (self.job.location or "").lower())
+        if re.search(r"which .{0,30}office.{0,30}prefer|ideal work location|preferred office", q) and f.options:
+            return P(["No preference", "Either", "Any", "Open to any", "Flexible"])
+        if re.search(r"in[- ]office|in-person|on-?site|work (from|in|at) (our|the) .{0,60}(office|hq|headquarters)|"
+                     r"(\d|three|four|five) (days|times) (per|a) week|anchor days|relocat|open to .{0,30}location|"
+                     r"proximity to our|work from office|office attendance", q):
+            return self._yn(f, True, "Willing to relocate and work from the office")
+
+        # availability (you can start immediately, any duration)
+        if re.search(r"(can you|able to|could you) join (us )?immediately|join immediately", q):
+            return self._yn(f, True)
+        terms = re.findall(r"(spring|summer|fall|autumn|winter) (\d{4})", q)
+        if terms and re.search(r"graduat|complete (my|your|the) degree|degree completion|finish (my|your) degree", q):
+            gt = self._grad_term()
+            return self._yn(f, bool(gt) and any((s.replace("autumn", "fall"), int(y)) == gt for s, y in terms))
+        if re.search(r"commit to (this|the) internship|how long .{0,40}(commit|available)", q):
+            return P("Flexible: available for any duration, starting immediately") if f.kind in ("text", "textarea") \
+                else P(["6 months", "Flexible", "Any", "3-6 months", "3 months"])
+        if re.search(r"(are you|i am|confirm (my|your)) avail(able|ability)|able to work (an average of )?\d+ hours|"
+                     r"available to (begin|start|participate|work)", q):
+            return self._yn(f, True, "Available any time, any duration")
+
+        # education
+        if re.search(r"(currently )?pursuing (a |an )?(bachelor|master|ph\.?d|degree)|degree are you pursuing|"
+                     r"current program type", q):
+            if f.options:
+                return P(["Bachelor's Degree", "Bachelor's", "Bachelor", "Undergraduate", "B.Tech", "Bachelors"])
+            return self._yn(f, True)
+        if re.search(r"^(college|university|school)( or (college|university))?$|college or university|"
+                     r"(university|college) (do )?you (currently )?attend|which (college|university|school)", q):
+            short, core, full = self._college()
+            if not short:
+                return None
+            return P({"type": core, "want": [short, core, full], "fallback": "Other"}) if f.kind == "combobox" else P(short)
+        if re.search(r"gpa|grade point", q) and re.search(r"4\.0|/ ?4\b|out of 4", opts_text):
+            cg, scale = self.edu.get("cgpa"), self.edu.get("cgpa_scale", 10)
+            if cg is None:
+                return None
+            pick = self._range_option(f.options, float(cg) / float(scale) * 4)
+            return P([pick]) if pick else None
+        if re.search(r"(fluent|speak).{0,40}other than english|languages?.{0,30}fluent", q):
+            langs = [x["language"] for x in (self.raw.get("spoken_languages") or []) if x.get("language") != "English"]
+            return P(langs if f.kind in ("checkbox_group", "combobox", "select") else ", ".join(langs)) if langs else None
+
+        # you and your work
+        if re.search(r"^(preferred )?first (and|&) last name$|^(your )?(full )?name \(first (and|&) last\)$", q):
+            return P(i.full_name)
+        if re.search(r"last working day|last day (at|in|with) (your )?(previous|current|last)", q):
+            return P("Not applicable (student, no previous job)") if f.kind in ("text", "textarea") else P(["N/A", "Not applicable"])
+        if re.search(r"where have you (most )?recently worked|most recent (employer|company|job)", q):
+            exp = (self.raw.get("experience") or [{}])[0]
+            title = re.sub(r"\s*\(.*?\)", "", str(exp.get("title") or "")).strip()
+            return P(f"{exp.get('organization')}, {title}" if title else str(exp.get("organization"))) \
+                if exp.get("organization") else None
+        if re.search(r"(total|overall|relevant|work) (work )?experience (in|as) (a )?similar", q):
+            return P("0 years (fresher; internship experience only)") if f.kind in ("text", "textarea") else \
+                P(["Fresher", "0", "0-1", "Less than 1 year", "None", "0 years"])
+        if re.search(r"desired (total )?compensation|compensation expectations?|expected (total )?compensation", q):
+            return P(self._pay(f, label))
+        if re.search(r"have you (added|included|attached) (the |a |your )?portfolio", q):
+            return self._yn(f, bool(links.portfolio))
+        if re.search(r"link on your resume to (samples|projects)|demonstrated experience in the specified discipline", q):
+            return self._yn(f, True)
+        m = re.search(r"(experience (with|in|using)|built .{0,40}(using|with)) (an? )?([a-z0-9.+#/ ’'-]{2,40})", q)
+        if m and f.kind in ("checkbox", "radio", "select", "combobox"):
+            thing = re.sub(r"[’']s?\b|\?.*$", "", m.group(5)).strip().lower()
+            skills = [s.lower() for s in self._skills_for_job()]
+            if thing and any(thing == s or thing.rstrip("s") == s.lower() or thing in s for s in skills):
+                return self._yn(f, True)
+        # confirmations and notices you have to accept to apply
+        if re.search(r"i confirm (that )?all (the )?(answers|information)|true and correct|accurate and complete|"
+                     r"i understand that .{0,60}(ai|artificial intelligence)|agree to comply with", q):
+            return self._yn(f, True)
+        if re.search(r"^privacy( disclosure| notice| policy| acknowledgement)?$", q):
+            return P(["Yes", "I acknowledge", "Acknowledged", "I agree", "Agree", "Confirmed", "I have read"])
+        if re.search(r"(use of )?(your )?personal data .{0,80}(improve|enhance) (our |the )?recruit", q):
+            return self._yn(f, False, "Optional data use: declined")
+        return None
+
     def _rules(self, f: Field, label: str) -> Answer | None:  # noqa: C901, PLR0911, PLR0912
         L = re.sub(r"^(what('s| is) your|please (select|enter|provide|specify|mention|share) (your )?|"
                    r"(select|enter|provide|specify|mention) your|your)\s+", "", label.lower()).strip()
         i, links = self.ident, self.ident.links
         P = lambda v, note=None: Answer(v, "profile", note)  # noqa: E731
+        generic = self._generic(f, label)
+        if generic is not None:
+            return generic
 
         # --- consent / single checkboxes
         if f.kind == "checkbox":
@@ -658,7 +845,7 @@ class AnswerEngine:
             return P(f"{float(cg) / float(scale) * 4:.2f}", "your CGPA converted to a 4.0 scale")
         if re.search(r"c?gpa.{0,12}(out of|scale|max(imum)?)|(out of|scale|max(imum)?).{0,12}c?gpa|^out of$", L):
             return P(str(self.edu.get("cgpa_scale", 10)))
-        if re.search(r"percent", L) and not re.search(r"c?gpa|grade", L) and "class" not in L:
+        if re.search(r"percent", L) and "class" not in L:
             pct = self.edu.get("percentage")  # a CGPA is never passed off as a percentage
             return P(str(pct)) if pct is not None else None
         if re.search(r"gpa|cgpa|grade|percentage|aggregate", L) and "class" not in L:

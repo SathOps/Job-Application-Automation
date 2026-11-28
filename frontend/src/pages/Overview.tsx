@@ -49,7 +49,7 @@ export default function Overview() {
         </button>
       ))}
 
-      <div className="mb-4 grid gap-3 xl:grid-cols-2">
+      <div className="mb-4 grid gap-3 2xl:grid-cols-2">
         <FinderBar />
         <ApplierBar />
       </div>

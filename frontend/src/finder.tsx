@@ -49,7 +49,7 @@ export function FinderBar({ compact = false }: { compact?: boolean }) {
         {running ? (
           <>
             <p className="font-medium text-ink">Looking for jobs…</p>
-            <p className="truncate text-xs text-ink-2">{s?.current?.progress ?? "Starting…"}</p>
+            <p className="line-clamp-2 text-xs text-ink-2">{s?.current?.progress ?? "Starting…"}</p>
           </>
         ) : last ? (
           <>
@@ -59,7 +59,7 @@ export function FinderBar({ compact = false }: { compact?: boolean }) {
               <span className="tabular">{last.apps_queued}</span> queued
               {last.status === "failed" && <span className="text-critical"> · failed</span>}
             </p>
-            <p className="truncate text-xs text-ink-3">
+            <p className="line-clamp-2 text-xs text-ink-3">
               {s!.companies} company career sites · next search {until(s!.next_run_at)} · every {s!.interval_hours}h while the app is open
             </p>
           </>

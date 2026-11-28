@@ -55,7 +55,7 @@ export function ApplierBar() {
           ) : (
             <>
               <p className="font-medium text-ink">The app fills forms; it submits only the safe ones</p>
-              <p className="truncate text-xs text-ink-3">
+              <p className="line-clamp-2 text-xs text-ink-3">
                 <span className="tabular">{s.queued}</span> queued · <span className="tabular">{s.ready_to_submit}</span> filled and waiting for you
                 {last && ` · last run ${relTime(last.finished_at ?? last.started_at)}: ${last.practiced} filled, ${last.submitted} submitted, ${last.paused} need you${last.failed ? `, ${last.failed} failed` : ""}`}
               </p>

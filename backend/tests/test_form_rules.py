@@ -314,3 +314,65 @@ def test_sponsorship_tick_box_is_truthful(session, location, india, ticked):
     label = ("Will you require company sponsorship now or in the future to maintain or extend your current work "
              "authorization status? — on")
     assert ask(e, label, "checkbox") is ticked
+
+
+
+def _job_engine(session, location, india):
+    from app.profile import load_profile_with_raw
+    from tests.conftest import FIXTURE_PROFILE
+
+    p, raw = load_profile_with_raw(FIXTURE_PROFILE)
+    raw = {**raw, "education": [{**(raw.get("education") or [{}])[0], "end": "2027-05", "cgpa": 8.0, "cgpa_scale": 10}]}
+    return AnswerEngine(p, raw, session, JobContext("Acme", "SWE Intern", location, "", "internship", india))
+
+
+@pytest.mark.parametrize(("label", "kind", "india_answer", "us_answer"), [
+    ("Are you currently authorized to work in the US? — on", "checkbox", False, False),
+    ("Are you legally authorized to work in the country where this role is located? — on", "checkbox", True, False),
+    ("Do you have legal authorization to work in the geographic region specified for the internship?", "combobox",
+     "Yes", "No"),
+    ("Are you currently eligible to work in the country to which you are applying? — on", "checkbox", True, False),
+])
+def test_work_authorization_follows_the_jobs_country(session, label, kind, india_answer, us_answer):
+    def one(e):
+        v = ask(e, label, kind)
+        return v
+    assert one(_job_engine(session, "Hyderabad, India", True)) == india_answer
+    assert one(_job_engine(session, "San Francisco, CA", False)) == us_answer
+
+
+def test_generic_screening_questions(session):
+    e = _job_engine(session, "San Francisco, CA", False)
+    sms = Field(key="k", label="Phone", kind="radio", required=True,
+                options=["Yes - I consent to receiving SMS text messages", "No - I do not consent to receiving SMS text messages"])
+    assert e.answer(sms).value == "No"
+    assert ask(e, "What pronouns do you use? — He/him", "checkbox") is True
+    assert ask(e, "What pronouns do you use? — She/her", "checkbox") is False
+    assert ask(e, "Degree Type — Undergraduate/Bachelors", "checkbox") is True
+    assert ask(e, "Degree Type — Master's", "checkbox") is False
+    assert ask(e, "Are you a current government official or were you one in the last five years?") == "No"
+    assert ask(e, "Are you a close relative of a government official?") is None          # about family: you answer
+    assert ask(e, "Are you currently an employee of a WPP agency?") == "No"
+    assert ask(e, "I confirm that my graduation date will be either Fall 2026 or Spring 2027") == "Yes"
+    assert ask(e, "I'm a current student aiming to complete my degree in either Fall 2027 or Spring 2028.") == "No"
+    assert ask(e, "Are you willing to work four days per week in our San Francisco office?") == "Yes"
+    assert ask(e, "Are you currently based in the United States? — on", "checkbox") is False
+    assert ask(e, "Privacy disclosure")[0] == "Yes"
+    assert ask(e, "Do you allow us to provide you TEXT/SMS updates of your interview process?") == "No"
+    assert ask(e, "If available immediately, what was your last working day in the previous organisation?",
+               "text").startswith("Not applicable")
+    gpa = Field(key="k", label="What is your GPA?", kind="radio", required=True,
+                options=["2.4 or below", "2.5 - 2.7 (out of 4.0)", "2.8 - 3.0 (out of 4.0)", "3.1 - 3.3 (out of 4.0)",
+                         "3.4 - 3.5 (out of 4.0)", "3.6 or above (out of 4.0)"])
+    assert e.answer(gpa).value == ["3.1 - 3.3 (out of 4.0)"]                     # 8.0/10 = 3.2/4
+    assert ask(e, "What is your cumulative GPA in percentage?") is None             # a CGPA is never a percentage
+
+
+
+def test_confirm_only_lists_get_the_confirm_wording(session):
+    from app.apply.fill import choose_option
+
+    e = _job_engine(session, "San Francisco, CA", False)
+    f = Field(key="k", label="I confirm all answers provided by me within this application are true and correct.",
+              kind="combobox", required=True, options=["Confirmed"])
+    assert choose_option(f.options, e.answer(f).value) == "Confirmed"
