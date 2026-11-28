@@ -211,7 +211,9 @@ def candidate_brief(raw_profile: dict[str, Any]) -> dict[str, Any]:
 
 SYSTEM = """You screen job postings for one candidate (profile below). For EACH job, decide:
 - role_family: the single best-fitting key from the candidate's role_families, or "none" if the job is not one of them
-  or is in never_apply_to.
+  or is in never_apply_to. Decide by what the job IS (its title and main duties), never by the candidate's ranking:
+  agentic_ai_engineer only for roles building AI agents; a general AI/ML, research or "AI intern" role is
+  ai_ml_engineer; software / backend / security internships are software_engineer.
 - score: 0-1 fit. Weigh level first (the candidate is a final-year student: internships and 0-1 year roles only; a
   role needing 2+ years is at most 0.2), then skills overlap with their projects and skills. 0.8+ = strong fit.
 - entry_level: true only if an intern / fresh graduate could realistically get it.

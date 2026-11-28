@@ -53,7 +53,9 @@ class TransitionError(ValueError):
 
 def normalize_question(text: str) -> str:
     """Key used to recognise the same question across different forms."""
-    text = text.lower().replace("*", " ")
+    from app.apply.formscan import strip_noise
+
+    text = strip_noise(text).lower().replace("*", " ")
     text = re.sub(r"\(.*?(required|optional).*?\)", " ", text)
     text = re.sub(r"[^a-z0-9]+", " ", text)
     return re.sub(r"\s+", " ", text).strip()

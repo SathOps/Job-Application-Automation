@@ -15,7 +15,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from app import filters, tracker
+from app import families, filters, tracker
 from app.companies import CompanyBoard, load_companies
 from app.config import Settings
 from app.matcher import GeminiMatcher, KeywordMatcher, MatchInput, Matcher, QuotaExhausted, gemini_settings
@@ -230,11 +230,15 @@ def match_new_jobs(ctx: _Ctx, matcher: Matcher) -> None:
             ctx.run.ai_requests = getattr(matcher, "requests_made", 0)
         for r in results:
             job = by_id[r.ref]
+            # the title decides when it clearly names the role (the AI over-used your top family, Agentic AI)
+            r.role_family = families.refine(job.title, r.role_family,
+                                            [f.key for f in ctx.profile.targeting.role_families])
             job.role_family = r.role_family
             job.match_score = r.score
             job.match_reason = r.reason
             loc = filters.check_location(job.location or "", job.remote, ctx.profile)
-            if r.sponsorship == "no" and not loc.is_india:
+            if r.sponsorship == "no" and not loc.is_india and \
+                    filters.needs_sponsorship(ctx.profile, filters.country_of(job.location or "")):
                 job.status, job.skip_reason = JobStatus.SKIPPED, "Abroad and the posting can't sponsor a visa"
             elif r.role_family is None:
                 job.status, job.skip_reason = JobStatus.SKIPPED, "Not one of your role families"
