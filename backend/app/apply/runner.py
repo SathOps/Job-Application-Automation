@@ -77,6 +77,10 @@ def fill_form(page, fields: list[Field], engine: AnswerEngine, resume: str | Non
             rows.append(dict(position=pos, label=label, kind=f.kind, required=f.required, value=None,
                              source="missing", note="Resume not in resumes/ yet: attach it yourself before submitting"))
             continue
+        if ans is not None and ans.value == "SKIP":
+            rows.append(dict(position=pos, label=label, kind=f.kind, required=f.required, value=None,
+                             source="skipped", note=ans.note))
+            continue
         if ans is None:
             if f.required:
                 unresolved.append((f, f.options))

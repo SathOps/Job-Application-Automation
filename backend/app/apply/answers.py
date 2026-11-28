@@ -41,6 +41,12 @@ SENSITIVE = re.compile(r"\bpan\b|pan card|permanent account number|aadha?ar|pass
                        r"\buan\b|\bpf (no|number)", re.I)
 
 
+# "I'm not currently employed" boxes: you're a full-time student (decided 2026-11-28)
+NOT_EMPLOYED = re.compile(r"\bnot (currently )?(employed|working)\b|\bcurrently (unemployed|not (employed|working))\b|"
+                          r"^unemployed\b|no current (employer|company|job)", re.I)
+# the job title / company boxes that sit next to such a checkbox: left empty
+CURRENT_JOB = re.compile(r"^(current |your )?(job )?(title|role|position|designation)$|"
+                         r"^(current |your )?(company|employer|organi[sz]ation)( name)?$", re.I)
 MIDDLE = re.compile(r"\bmiddle (name|initial)", re.I)
 NAME_FIELD = re.compile(r"^(legal |your )?(first|middle|last|given|family|full|sur) ?name\b|^surname", re.I)
 
@@ -86,10 +92,13 @@ class AnswerEngine:
         self.answers = raw.get("answers") or {}
         self.ai_calls = 0
         self.has_middle = False
+        self.not_employed_box = False
 
     def see(self, fields: list[Field]) -> None:
         """Look at the whole form first: a Middle name field changes what goes in First name."""
         self.has_middle = self.has_middle or any(MIDDLE.search(f.clean_label) for f in fields)
+        self.not_employed_box = self.not_employed_box or any(
+            f.kind == "checkbox" and NOT_EMPLOYED.search(f.clean_label) for f in fields)
 
     # ------------------------------------------------------------------ public
 
@@ -105,6 +114,10 @@ class AnswerEngine:
             rule = self._rules(f, label)
             if rule is not None:
                 return rule
+        if f.kind == "checkbox" and NOT_EMPLOYED.search(label):
+            return Answer(True, "profile", "You're a student, not currently employed")
+        if self.not_employed_box and f.kind != "checkbox" and CURRENT_JOB.search(label):
+            return Answer("SKIP", "profile", "Left blank: you ticked 'not currently employed'")
         banked = tracker.known_answer(self.session, label)
         if banked is not None:
             return Answer(banked, "answer_bank")
@@ -341,13 +354,20 @@ class AnswerEngine:
         # --- current role / experience level
         if re.search(r"current (company|employer|organi[sz]ation)|^org$|^current workplace", L):
             return P("Student, Example University (final year)")
-        if re.search(r"current (job )?(title|designation|role|position)", L):
+        if re.search(r"(primary|desired|preferred|target|ideal) (job )?(role|position|job title)|"
+                     r"(what|which) (kind of |type of )?(roles?|positions?) (are you|do you want)", L):
+            fams = {fm.key: fm.label for fm in self.p.targeting.role_families}
+            mine = [fams[k] for k in self.p.targeting.focus_families if k in fams]
+            want = mine + ["Machine Learning Engineer", "AI Engineer", "Artificial Intelligence Engineer",
+                           "Data Scientist", "Software Engineer"]
+            return P(", ".join(mine) if f.kind in ("text", "textarea") else list(dict.fromkeys(want)))
+        if re.search(r"current (job )?(title|designation|role|position)", L) and not re.search(r"years|how long|experience", L):
             return P(["Student (B.Tech CSE, final year)", "Student", "College Intern", "Fresher", "Intern"])
         if re.search(r"career (stage|level)|experience level|seniority", L):
             return P(["Student", "Fresher", "Entry Level", "Entry-level", "Intern", "Early Career", "Graduate", "0-1"])
         if re.search(r"(total|overall|relevant|professional|work|full[- ]time).{0,20}(years|yrs).{0,10}experience|"
                      r"years of (professional |work |relevant |total )?experience|how many years", L):
-            if re.search(r"\b(in|with|using|of) (?!professional|work|relevant|total|experience)[a-z+#.]{2,}", L.split("experience", 1)[-1]):
+            if re.search(r"\b(in|with|using|of) (?!professional|work|relevant|total|experience|your |this |the |a |an |industry|current)[a-z+#.]{2,}", L.split("experience", 1)[-1]):
                 return None  # years with a specific skill: ask you once
             return P(["0", "0-1", "0 - 1", "Fresher", "Less than 1", "< 1", "None"])
         if re.search(r"^(total |overall |relevant )?(work |professional )?experience\??$", L) and f.kind in (
@@ -373,15 +393,30 @@ class AnswerEngine:
         if re.search(r"hispanic|latin[oa]", L):
             return P("No")
         if re.search(r"race|ethnic", L):
-            return P([self.forms.get("ethnicity", "Asian (Indian)"), "Asian", "South Asian", "Asian (Not Hispanic or Latino)"])
+            # Indian / South Asian / Asian, in that order of preference ("Indian" last: on US forms it would
+            # otherwise pull in "American Indian or Alaska Native")
+            if f.options:  # pick strictly in that order, so "East Asian" never wins over "South Asian"
+                n = {o: re.sub(r"[^a-z]+", " ", o.lower()).strip() for o in f.options}
+                for ok in (lambda s: s in ("indian", "asian indian", "asian indian", "indian south asian")
+                           or s.startswith("asian indian") or s.startswith("indian"),
+                           lambda s: "south asian" in s,
+                           lambda s: s == "asian" or (s.startswith("asian") and "pacific" not in s)):
+                    hit = next((o for o, s in n.items() if ok(s)), None)
+                    if hit:
+                        return P(hit)
+            return P(["South Asian", "Asian Indian", self.forms.get("ethnicity", "Asian (Indian)"), "Asian",
+                      "Asian (Not Hispanic or Latino)", "Indian"])
         if re.search(r"veteran|military", L):
             return P(["I am not a protected veteran", "I am not a veteran", "Not a protected veteran", "No"])
         if re.search(r"disabilit", L):
             return P(["No, I do not have a disability", "No, I don't have a disability", "I don't have a disability", "No"])
         if re.search(r"caste|category|reservation|community", L):
             return P([self.forms.get("caste_category", "General"), "General", "Open"])
-        if re.search(r"lgbt|sexual orientation|transgender", L):
-            return P(["I don't wish to answer", "Prefer not to say", "Decline to self-identify", "I prefer not to answer"])
+        if re.search(r"transgender|\btrans\b|lgbt|queer", L):
+            return P("No")
+        if re.search(r"sexual orientation|sexuality", L):
+            return P([self.forms.get("sexual_orientation", "Straight"), "Straight", "Heterosexual",
+                      "Straight / Heterosexual", "Heterosexual or straight"])
 
         # --- application meta
         if re.search(r"how did you (hear|find|learn|come)|where did you (hear|find|see)|source of (application|referral)|"

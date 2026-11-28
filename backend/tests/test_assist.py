@@ -230,3 +230,47 @@ def test_extension_reads_and_fills_shadow_dom_forms(client, browser):
     assert out["filled"] == 1
     assert page.evaluate("document.getElementById('fn').value") == "Test"  # the component saw the typing
     page.close()
+
+
+# Two dropdowns open at once (seen on Wellfound): the location search must pick from its own list,
+# never from the role list still open further down the page. A plain text city box gets its suggestion too.
+DROPDOWN_FORM = """<!doctype html><html><body style="margin:0;font:16px sans-serif">
+<label for="loc">Where are you located?</label>
+<input id="loc" role="combobox" aria-autocomplete="list" style="position:absolute;top:40px;left:20px;width:300px">
+<ul id="loc-list" style="position:absolute;top:70px;left:20px;width:300px;margin:0;display:none"></ul>
+<label for="city" style="position:absolute;top:300px;left:20px">City</label>
+<input id="city" autocomplete="off" style="position:absolute;top:330px;left:20px;width:300px">
+<ul id="city-list" class="suggestions" style="position:absolute;top:360px;left:20px;width:300px;margin:0;display:none"></ul>
+<ul id="roles" role="listbox" style="position:absolute;top:520px;left:20px;width:300px;margin:0">
+  <li role="option">Engineering</li><li role="option">Android Developer</li></ul>
+<script>
+window.picked = [];
+const hook = (input, list, items, attrs) => input.addEventListener("input", () => setTimeout(() => {
+  list.innerHTML = items.filter((t) => t.toLowerCase().startsWith(input.value.toLowerCase().slice(0, 4)))
+    .map((t) => `<li ${attrs}>${t}</li>`).join("");
+  list.style.display = "block";
+  list.querySelectorAll("li").forEach((li) => li.addEventListener("click", () => {
+    input.value = li.textContent; window.picked.push(li.textContent); list.style.display = "none"; }));
+}, 400));
+hook(loc, document.getElementById("loc-list"),
+     ["Hyderabad, Sindh, Pakistan", "Hyderabad, Telangana, India", "Hyderabad Thall, Punjab, Pakistan"], 'role="option"');
+hook(city, document.getElementById("city-list"), ["Hyderabad, Telangana, India", "Hyderabad, Sindh, Pakistan"], "");
+document.querySelectorAll("#roles li").forEach((li) => li.addEventListener("click", () => window.picked.push(li.textContent)));
+</script></body></html>"""
+
+
+def test_extension_picks_from_the_right_dropdown(client, browser):
+    page = browser.new_page()
+    page.set_content(DROPDOWN_FORM)
+    page.add_script_tag(content=(EXT / "page.js").read_text())
+    fields = {f["id"]: f for f in page.evaluate("window.__jobAppFill.scan()")}
+    answers = [
+        {"key": fields["loc"]["key"], "kind": "combobox", "source": "profile",
+         "value": {"type": "Hyderabad", "want": ["Hyderabad, Telangana, India", "Hyderabad, Telangana", "Hyderabad"]}},
+        {"key": fields["city"]["key"], "kind": "text", "source": "profile", "value": "Hyderabad, Telangana, India"},
+    ]
+    out = page.evaluate("(p) => window.__jobAppFill.fill(p)",
+                        {"answers": answers, "unresolved": [], "fields": list(fields.values()), "resume": None})
+    assert out["failed"] == 0
+    assert page.evaluate("window.picked") == ["Hyderabad, Telangana, India", "Hyderabad, Telangana, India"]
+    page.close()

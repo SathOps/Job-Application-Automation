@@ -172,49 +172,117 @@
     return out;
   }
 
-  function setNative(el, value) {
+  function setNative(el, value, blur = true) {
     const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype
       : el.tagName === "SELECT" ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
     Object.getOwnPropertyDescriptor(proto, "value").set.call(el, value);
     // composed: the events also reach the web component around the input (shadow DOM)
     el.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
     el.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
-    el.dispatchEvent(new Event("blur", { bubbles: true, composed: true }));
+    if (blur) el.dispatchEvent(new Event("blur", { bubbles: true, composed: true }));
   }
 
   const norm = (s) => (s || "").toLowerCase().replace(/[^a-z0-9+]+/g, " ").trim();
 
+  // dropdown entries on sites that don't mark them role="option" (react-select, plain autocomplete lists)
+  const LOOSE_OPTIONS = '[id*="-option-"], [class*="__option"], [role="listbox"] li, ' +
+    'ul[class*="suggest" i] li, ul[class*="autocomplete" i] li, ul[class*="results" i] li';
+
+  // The options of the list that belongs to THIS field. Another dropdown left open further down the
+  // page must never be picked from (that is how a location got an option from the role list).
+  function optionsFor(el) {
+    let opts = [...new Set([...deepAll(document, '[role="option"]'), ...deepAll(document, LOOSE_OPTIONS)])]
+      .filter((o) => visible(o) && txt(o) && o.getAttribute("aria-disabled") !== "true");
+    opts = opts.filter((o) => !opts.some((p) => p !== o && o.contains(p)));  // the entries, not a group around them
+    if (!opts.length) return [];
+    // 1. the list the field says it controls
+    const owners = [el, el.closest('[role="combobox"]'), ...hosts(el)].filter(Boolean);
+    const ids = owners.flatMap((x) => `${x.getAttribute("aria-controls") || ""} ${x.getAttribute("aria-owns") || ""}`
+      .split(/\s+/)).filter(Boolean);
+    for (const id of ids) {
+      const list = (scope(el).getElementById ? scope(el).getElementById(id) : null) || document.getElementById(id);
+      const mine = list ? opts.filter((o) => list.contains(o)) : [];
+      if (mine.length) return mine;
+    }
+    // 2. otherwise the list drawn right next to the field
+    const anchor = visible(el) ? el : hosts(el).find(visible) || el;
+    const r = anchor.getBoundingClientRect();
+    const lists = new Map();
+    for (const o of opts) {
+      let g = o.closest('[role="listbox"]');
+      if (!g) {  // grouped lists (a heading per category): use the outermost list
+        g = o.parentElement;
+        for (let up = g?.parentElement?.closest("ul,ol"); up; up = up.parentElement?.closest("ul,ol")) g = up;
+      }
+      if (!lists.has(g)) lists.set(g, []);
+      lists.get(g).push(o);
+    }
+    let best = [], bestGap = Infinity;
+    for (const [g, os] of lists) {
+      const b = (g || os[0]).getBoundingClientRect();
+      if (b.right < r.left - 40 || b.left > r.right + 40) continue;  // not under/over this field
+      const gap = b.top >= r.top ? Math.max(0, b.top - r.bottom) : Math.max(0, r.top - b.bottom);
+      if (gap < bestGap) { best = os; bestGap = gap; }
+    }
+    return bestGap <= 400 ? best : [];
+  }
+
+  function bestOption(opts, wants) {
+    for (const w of wants) {
+      const pick = opts.find((o) => norm(txt(o)) === w) || opts.find((o) => norm(txt(o)).startsWith(w)) ||
+        opts.find((o) => new RegExp(`(^| )${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}( |$)`).test(norm(txt(o))));
+      if (pick) return pick;
+    }
+    return null;
+  }
+
   async function fillCombobox(el, v) {
     el.focus();
     el.click();
-    if (v.type) setNative(el, v.type);
-    let typed = !!v.type;
+    if (v.type) setNative(el, v.type, false);
+    let typed = v.type ? norm(v.type) : "";
+    const wants = (v.want || []).map(norm).filter(Boolean);
     for (let i = 0; i < 16; i++) {
       await sleep(250);
-      const opts = deepAll(document, '[role="option"]').filter(visible);
+      let opts = optionsFor(el);
+      // after typing, wait for results that match what was typed (search lists load a moment later)
+      if (typed) opts = opts.filter((o) => norm(txt(o)).includes(typed.split(" ")[0]));
       if (!opts.length) {
         // some dropdowns (SmartRecruiters, Workday) only list options once you type: type the first wanted answer
-        if (!typed && i >= 3 && (v.want || []).length) {
-          typed = true;
-          setNative(el, String(v.want[0]).split(/[ (/,]/)[0]);
+        if (!typed && i >= 3 && wants.length) {
+          const first = String(v.want[0]).split(/[ (/,]/)[0];
+          typed = norm(first);
+          setNative(el, first, false);
         }
         continue;
       }
-      const wants = (v.want || []).map(norm).filter(Boolean);
-      let pick = null;
-      for (const w of wants) {
-        pick = opts.find((o) => norm(txt(o)) === w) || opts.find((o) => norm(txt(o)).startsWith(w)) ||
-          opts.find((o) => new RegExp(`(^| )${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}( |$)`).test(norm(txt(o))));
-        if (pick) break;
-      }
-      if (!pick && v.type) pick = opts[0];
+      let pick = bestOption(opts, wants);
+      if (!pick && v.type) pick = opts.find((o) => norm(txt(o)).startsWith(typed)) || opts[0];
       if (pick) {
         pick.click();
         return txt(pick);
       }
       break;
     }
+    el.blur();  // close a list with no usable answer, so it can't cover the next question
     return null;
+  }
+
+  // A plain text box that turns out to be a search-as-you-type field (city, company, school):
+  // choose the suggestion that matches the answer, so the site actually takes it.
+  async function pickSuggestion(el, value) {
+    const want = norm(value);
+    if (!want || el.tagName !== "INPUT" || !["text", "search"].includes(el.type)) return;
+    const hinted = ["aria-autocomplete", "aria-haspopup", "aria-controls", "aria-expanded", "list"]
+      .some((a) => el.hasAttribute(a)) || el.getAttribute("autocomplete") === "off";
+    for (let i = 0; i < (hinted ? 6 : 2); i++) {
+      await sleep(200);
+      const opts = optionsFor(el).filter((o) => norm(txt(o)).includes(want.split(" ")[0]));
+      if (!opts.length) continue;
+      const pick = bestOption(opts, [want]) || opts.find((o) => want.startsWith(norm(txt(o))));
+      if (pick) pick.click();
+      return;
+    }
   }
 
   async function fill({ answers, unresolved, fields, resume }) {
@@ -257,7 +325,9 @@
           if (f.filled) { kept++; continue; }   // keep what the site pre-filled from your profile
           let v = String(a.value ?? "");
           if (f.maxlength && v.length > f.maxlength) v = v.slice(0, f.maxlength);
-          setNative(el, v);
+          setNative(el, v, false);
+          await pickSuggestion(el, v);
+          el.dispatchEvent(new Event("blur", { bubbles: true, composed: true }));
           filled++;
         }
         el.style.outline = a.source === "ai" ? "2px solid #8b5cf6" : "2px solid #22c55e";

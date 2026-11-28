@@ -261,6 +261,8 @@ def answers(body: AnswersIn, request: Request, session: Session = Depends(get_se
                 unresolved.append({"key": f.key, "label": f.clean_label, "required": f.required})
             continue
         value = ans.value
+        if value == "SKIP":  # deliberately left empty (e.g. job title when you're not employed)
+            continue
         if value == "RESUME":
             if not resume or not (settings.resumes_dir / resume).is_file():
                 unresolved.append({"key": f.key, "label": f.clean_label or "Resume", "required": f.required})
