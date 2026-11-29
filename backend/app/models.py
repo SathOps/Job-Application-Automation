@@ -215,6 +215,7 @@ class EmailRecord(Base):
     match_note: Mapped[str | None] = mapped_column(String(300))
     applied: Mapped[bool] = mapped_column(default=False)    # changed the application's status
     ignored: Mapped[bool] = mapped_column(default=False)    # you dismissed it
+    due_at: Mapped[datetime | None] = mapped_column(DateTime)  # assessments: the deadline the email states (UTC)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     application: Mapped[Application | None] = relationship()
