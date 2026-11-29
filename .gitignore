@@ -9,6 +9,7 @@ certificates/*
 !certificates/.gitkeep
 INTAKE.md
 ABOUT_ME.md
+interview-prep/
 .env
 backups/
 backend/tests/personal/

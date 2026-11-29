@@ -58,3 +58,21 @@ def test_tracked_links_to_social_pages_are_dropped():
             '<a href="https://et.internshala.com/CL0/https:%2F%2Finternshala.com%2Fstudent%2Finterview%2F123/1/def">Start Now</a>')
     links = extract_links(_raw(html))
     assert [l["text"] for l in links] == ["Start Now"] and links[0]["action"]
+
+
+def test_overdue_assessments_drop_off_the_inbox(client):
+    from datetime import timedelta
+
+    from app.models import EmailRecord, utcnow
+
+    s = client.app_state.session_factory()
+    s.add_all([EmailRecord(message_id="<late@x>", received_at=utcnow(), sender="A <a@x.com>", subject="Late test",
+                           kind="assessment", due_at=utcnow() - timedelta(hours=2)),
+               EmailRecord(message_id="<soon@x>", received_at=utcnow(), sender="B <b@x.com>", subject="Soon test",
+                           kind="assessment", due_at=utcnow() + timedelta(hours=5)),
+               EmailRecord(message_id="<none@x>", received_at=utcnow(), sender="C <c@x.com>", subject="No date test",
+                           kind="assessment")])
+    s.commit(); s.close()
+    subjects = [e["subject"] for e in client.get("/api/mail/emails").json()]
+    assert "Late test" not in subjects and "Soon test" in subjects and "No date test" in subjects
+    assert client.get("/api/mail/status").json()["counts"].get("assessment") == 2

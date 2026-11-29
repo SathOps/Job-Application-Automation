@@ -178,6 +178,8 @@ def process(session: Session, mails: list[Mail], profile: Profile, later: list |
         elif rec.applied:
             stats["updated"] += 1
         recent = m.received_at is None or m.received_at >= utcnow() - NOTIFY_WITHIN
+        if kind == "assessment" and rec.due_at and rec.due_at < utcnow():
+            recent = False  # already past its deadline: no alert for something you can't do any more
         if recent and kind in ("interview", "assessment", "offer", "rejected"):
             who = app.job.company if app else (m.sender.split("<")[0].strip() or m.sender_domain)
             task = "AI interview" if kind == "assessment" and is_ai_interview(m) else "Assessment"

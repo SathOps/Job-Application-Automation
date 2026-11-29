@@ -57,12 +57,21 @@ def _email_out(r: EmailRecord) -> dict:
                             "added_from_email": app.job.source == EMAIL_SOURCE} if app else None}
 
 
+def _not_overdue():
+    """Assessments past their deadline drop off the Inbox (you asked, 2026-11-29); everything else stays."""
+    from sqlalchemy import and_, not_
+
+    from app.models import utcnow
+
+    return not_(and_(EmailRecord.kind == "assessment", EmailRecord.due_at.is_not(None), EmailRecord.due_at < utcnow()))
+
+
 @router.get("/status")
 def status(request: Request, session: Session = Depends(get_session), settings: Settings = Depends(get_settings)) -> dict:
     cfg = gmail_settings()
     profile = load_profile_with_raw(settings.profile_path)[0]
     counts = dict(session.execute(select(EmailRecord.kind, func.count())  # dismissed and duplicate emails don't count
-                                  .where(EmailRecord.kind != "other", EmailRecord.ignored.is_(False))
+                                  .where(EmailRecord.kind != "other", EmailRecord.ignored.is_(False), _not_overdue())
                                   .group_by(EmailRecord.kind)).all())
     unmatched = session.scalar(select(func.count()).select_from(EmailRecord).where(
         EmailRecord.kind != "other", EmailRecord.application_id.is_(None), EmailRecord.ignored.is_(False))) or 0
@@ -93,7 +102,7 @@ def check_now(request: Request, days: int = Query(30, ge=1, le=365)) -> dict:
 def emails(kind: str | None = None, unmatched: bool = False, limit: int = Query(100, ge=1, le=500),
            session: Session = Depends(get_session)) -> list[dict]:
     stmt = (select(EmailRecord).options(selectinload(EmailRecord.application).selectinload(Application.job))
-            .where(EmailRecord.kind != "other"))
+            .where(EmailRecord.kind != "other", _not_overdue()))
     if kind:
         stmt = stmt.where(EmailRecord.kind == kind)
     if unmatched:
