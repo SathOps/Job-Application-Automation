@@ -12,7 +12,7 @@ and tracks every reply, all on your Mac.**
 ![Gemini](https://img.shields.io/badge/Gemini-free_tier-8E75B2?logo=googlegemini&logoColor=white)
 ![Safe auto-submit](https://img.shields.io/badge/auto--submit-no--login%20sites%20only-F5A623)
 
-[Run it](#run-it) · [Dashboard](#dashboard) · [How it works](#how-it-works) · [Inbox tracking](#inbox-tracking) · [Setup](#setup) · [Files](#files)
+[Run it](#run-it) · [Dashboard](#dashboard) · [How it works](#how-it-works) · [Answers](#answers) · [Inbox tracking](#inbox-tracking) · [Setup](#setup) · [Files](#files)
 
 <img src="docs/overview.png" alt="The dashboard overview: stat tiles, applied per day chart and pipeline" width="900">
 
@@ -36,16 +36,19 @@ The dashboard opens by itself at **<http://localhost:8000>**. Needs `uv` and Nod
 > [!IMPORTANT]
 > **Keep one Terminal window open:** the one titled **"Job Applications (keep open)"** (or wherever you ran
 > `./run.sh`). That window *is* the app: minimize it, but closing it stops the app. Any other Terminal tabs are safe
-> to close. Closed it by accident? Run `./run.sh` again, or log out and in if autostart is on.
+> to close. Closed it by accident? Run `./run.sh` again, or log out and in if autostart is on. Windows from finished
+> runs close themselves a few seconds after they're done.
 
 ## The ground rules
 
 | | |
 |---|---|
-| **Submits only the safe ones** | With `settings.submitting: safe`, the app submits on Greenhouse, Lever and Ashby (no account, so nothing to get banned) only when every answer came from your profile or saved answers, and only counts it once the site confirms. Forms with AI-written answers, a CAPTCHA, an error or a missing answer stay open in Chrome for you. The Chrome extension (job boards, logged-in sites) never submits. `never` turns auto-submit off. |
+| **Submits only the safe ones** | With `settings.submitting: safe`, the app submits on **Greenhouse company career pages only** (no account, so nothing to get banned), and only when every answer came from your profile or saved answers and your resume is attached. It counts it once the site confirms (or the form closes and the receipt email arrives). Forms with an AI-written answer, a CAPTCHA, a security-code step, an error or a missing answer stay open in Chrome for you. Lever and Ashby reject automated browsers, so they go through the extension. The extension never submits. `never` turns auto-submit off. |
+| **No tricks** | No anti-detection, no CAPTCHA solving, and security codes are never typed for you. The app never drives your logged-in accounts. |
+| **Truthful answers** | Sponsorship, visa, relocation and "worked here before?" answers come from `work_authorization` and your real history in `profile.yaml`, per country. |
 | **Private stays private** | Fields under `private:` in `profile.yaml` (email, phone, address, date of birth, marks, diversity answers…) are typed into forms locally and stripped from anything sent to the AI. The *Profile* page shows exactly what the AI sees. |
-| **Gmail is read-only** | Nothing is ever marked read, moved, labelled or deleted, and no email content goes to the AI. |
-| **Ask once, reuse forever** | A question you haven't answered before pauses that application and shows up under *Questions*. Answer it once and every paused application continues. |
+| **Gmail stays yours** | The only change the app makes is marking "thanks for applying" receipts as read. Nothing is moved, labelled or deleted, interviews, tests, offers and rejections stay unread, and no email content goes to the AI. |
+| **Ask once, reuse forever** | A question the app can't answer pauses that application and shows up under *Questions* (one click for Yes/No ones). Answer it once and every paused application continues, or press *Skip* to drop the question and the applications waiting on it. |
 
 <a id="dashboard"></a>
 
@@ -70,6 +73,7 @@ flowchart LR
     C --> A
     D --> F
     E -- you press Submit --> F[Waiting to hear back]
+    A -- safe Greenhouse form, auto-submitted --> F
     F --> G[Interview]
     F --> H[Rejected]
     G --> I[Offer]
@@ -91,7 +95,7 @@ flowchart LR
     S["Find<br/><sub>career sites + job boards</sub>"] --> M["Match<br/><sub>filters + Gemini score</sub>"]
     M --> Q["Line up<br/><sub>best matches queued</sub>"]
     Q --> F["Fill<br/><sub>app's Chrome or extension</sub>"]
-    F --> U["You submit"]
+    F --> U["Submit<br/><sub>you, or auto on safe forms</sub>"]
     U --> T["Track<br/><sub>Gmail, read-only</sub>"]
     T --> D["Dashboard"]
 ```
@@ -99,16 +103,38 @@ flowchart LR
 | Stage | What happens |
 |---|---|
 | **Find** | Every 6 hours: company career sites (Greenhouse, Lever, Ashby, SmartRecruiters, Workday) from `data/companies.yaml`, plus LinkedIn, Internshala, Unstop and Wellfound through their **public pages, never logged in**. Requests are few and paced, and a site that pushes back is skipped until next time. Naukri blocks this, so it isn't searched. |
-| **Match** | Rule filters (level, role type, location, pay, visa), then Gemini picks the role family and scores the match. Without a key it falls back to keyword matching. |
-| **Fill** | **Greenhouse, Lever, Ashby:** press *Fill forms now* and the app's own Chrome window (`data/browser-profile`) opens one tab per job. It uploads the resume first, then fills every field from your answer bank → profile rules → Gemini (open-ended questions only). Each form gets a screenshot and an answer log. **Job boards, Workday, SmartRecruiters:** use the Chrome extension in your own Chrome, so the app never drives your logged-in accounts. |
-| **Submit** | You check each tab and press Submit. While the window is open, the app marks an application as applied when the site confirms it. |
+| **Match** | Rule filters (level, role type, location, pay, sponsorship, cities in `avoid_locations`), then Gemini scores the match. The role family, and so the resume, comes from what the job title says it is (an "ML Intern" gets the ML resume); a vague title keeps Gemini's pick. Without a key it falls back to keyword matching. |
+| **Fill** | **Greenhouse:** press *Fill forms now* and the app's own Chrome window (`data/browser-profile`) opens one tab per job. It uploads the resume first, then fills every field (see [Answers](#answers)). Each form gets a screenshot and an answer log. **Lever, Ashby, job boards, Workday, SmartRecruiters:** use the Chrome extension in your own Chrome, so the app never drives your logged-in accounts. |
+| **Submit** | Safe Greenhouse forms are submitted automatically (see the ground rules). For the rest you check each tab and press Submit; while the window is open, the app marks an application as applied when the site confirms it. If a site emails you a security code, it shows up in the dashboard's **Security codes** box for you to copy. |
 | **Track** | Every 30 minutes the app reads Gmail and moves applications forward. Statuses never move backwards. See [Inbox tracking](#inbox-tracking). |
-| **Notify** | Mac notifications for new jobs, forms ready, interviews, assessments, offers and rejections. Emails to yourself for interviews, assessments and offers only. |
+| **Notify** | Mac notifications for new jobs, forms ready, auto-submits, interviews, assessments, offers and rejections; clicking one opens that page of the dashboard (`brew install terminal-notifier`). Emails to yourself for interviews, assessments and offers only. |
 
 > [!WARNING]
 > **Job boards and their terms.** LinkedIn and some other boards don't allow automated access, even to public pages.
 > This project keeps it minimal (public pages only, never logged in, few paced requests, never submits on job boards), but you are
 > responsible for how you use it. Turn a board off in `profile.yaml` if you'd rather not search it.
+
+<a id="answers"></a>
+
+## How it answers questions
+
+Each field goes down this list until something answers it:
+
+| Order | Source | Examples |
+|---|---|---|
+| 1 | **Your profile** | Name, contact details, college, graduation date, GPA (also converted to a 4-point scale), resume and links |
+| 2 | **Your answer bank** | Anything you answered under *Questions* or corrected on a form before |
+| 3 | **Common-question rules** | Work authorization and sponsorship per country, relocation (open to anywhere), notice period, availability, "worked here before?" (No unless it's a real past employer), 18+, consent and privacy checkboxes, pronouns, languages, compensation |
+| 4 | **Gemini picks an option** | Dropdowns and radio buttons, using the options the site actually shows (skill proficiency, experience ranges…) |
+| 5 | **Gemini writes** | Open-ended questions only ("Why this company?"), using the job description and your matching skills. Never for warnings, search boxes or location fields |
+| 6 | **You** | Anything left goes to *Questions* |
+
+Skill pickers ("Search and add your skills") get your skills typed in one by one, ranked by what the job description
+asks for. Sensitive questions (diversity, disability, salary history) only use what's under `private:`.
+
+**It learns as it goes.** After you submit in your own Chrome, click **I submitted it** in the extension: answers you
+typed or changed are saved to the answer bank, so the next form gets them right. Company-specific answers ("Why
+us?") and work-authorization answers aren't saved, since they differ by company and country.
 
 <a id="inbox-tracking"></a>
 
@@ -135,6 +161,11 @@ remove one.
 | **Duplicates** | The same email from the same sender within 3 weeks is hidden and doesn't notify you twice. |
 | **Dismissed senders** | Once you press *Not about my applications*, later emails of that kind from that sender are dismissed too. |
 | **Honest counts** | Inbox totals leave out dismissed and duplicate emails. |
+| **Not fooled by newsletters** | Prep kits, promotions, verification codes and "you're registered" emails from test platforms aren't counted as interviews or assessments. |
+| **Deadlines** | Assessments show a countdown to the deadline found in the email, and drop off the Inbox once it has passed (the email stays in Gmail). |
+
+**On the Inbox page**, click a tile (Assessments, Interviews…) to filter to those emails. Each email has **Open in
+Gmail** and **Find the links**, which pulls the test or meeting link out of the email.
 
 > [!NOTE]
 > Only emails that don't say which company they're from (for example, a recruiter writing from a personal Gmail) wait
@@ -142,7 +173,7 @@ remove one.
 
 ## Resumes
 
-All 8 resumes are **generated** from `data/profile.yaml`. The facts are written once, and its `resume:` section says
+All 8 resumes (named like `AI∕ML Resume - Your Name.pdf`) are **generated** from `data/profile.yaml`. The facts are written once, and its `resume:` section says
 which lines go on which role-family resume. Edit that file, never the PDFs.
 
 ```bash
@@ -193,7 +224,7 @@ You can revoke the password any time on the same page. Check frequency: `setting
 </details>
 
 <details>
-<summary><b>Chrome extension</b> (for job boards, Workday and SmartRecruiters)</summary>
+<summary><b>Chrome extension</b> (for Lever, Ashby, job boards, Workday and SmartRecruiters)</summary>
 <br>
 
 1. In Chrome, open `chrome://extensions` and switch on **Developer mode**.
@@ -202,11 +233,12 @@ You can revoke the password any time on the same page. Check frequency: `setting
 
 | The extension… | |
 |---|---|
-| fills only empty fields | keeps anything the site pre-filled from your profile |
+| fills only empty fields | keeps anything the site pre-filled from your profile, and never unticks a box |
+| handles dropdowns and skill pickers | opens custom dropdowns, reads the real options and picks one; types your skills into search-and-add boxes |
 | uploads the right resume | matched to the job's role family |
 | colour-codes answers | Purple: AI-written · Yellow: needs you |
 | handles multi-step forms | press Next on the site, then *Fill* again |
-| learns | after you submit, click **I submitted it** to save new answers |
+| learns | after you submit, click **I submitted it** to save new answers and your corrections |
 | moves through your queue | **Open next job**, within the daily limits in `settings.daily_limits` |
 
 </details>
@@ -251,5 +283,8 @@ cd frontend && npm run dev                     # dashboard with hot reload on :5
 | 3b | Complete | Job boards through public pages + the Chrome extension |
 | 4 | Complete | Gmail tracking (read-only) and notifications |
 | 4b | Complete | Adding applications from your inbox, duplicates, dismissed senders |
+| 5 | Complete | Safe auto-submit (Greenhouse), security codes box, notifications that open the right page |
+| 5b | Complete | Common-question rules, learning from corrections, dropdown and skill-picker handling, work authorization per country |
+| 5c | Complete | Inbox filters, link finder, assessment deadlines |
 
 </details>
