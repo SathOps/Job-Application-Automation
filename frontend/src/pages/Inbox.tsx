@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BellRing, CalendarClock, CheckCircle2, ClipboardList, Gift, Inbox as InboxIcon, Loader2, MailX, RefreshCw, type LucideIcon } from "lucide-react";
+import { BellRing, CalendarClock, CheckCircle2, ClipboardList, ExternalLink, Gift, Inbox as InboxIcon, Link2, Loader2, MailX, RefreshCw, X, type LucideIcon } from "lucide-react";
 import { api, type MailItem } from "../api";
 import { Button, Card, EmptyState, ErrorBox, Loading, PageHeader, StatusBadge } from "../components";
 import { cx, fullDate, relTime } from "../lib";
@@ -54,6 +55,8 @@ function LinkPicker({ item, onDone }: { item: MailItem; onDone: () => void }) {
 export default function Inbox() {
   const qc = useQueryClient();
   const [openId, setOpenId] = useState<number | null>(null);
+  const [params] = useSearchParams();  // a notification opens /inbox?kind=assessment
+  const [kind, setKind] = useState<MailItem["kind"] | null>((params.get("kind") as MailItem["kind"]) || null);
   const st = useQuery({ queryKey: ["mail-status"], queryFn: api.mailStatus, refetchInterval: (q) => (q.state.data?.checking ? 2000 : 30_000) });
   const list = useQuery({ queryKey: ["mail-emails"], queryFn: () => api.mailEmails() });
   const refresh = () => ["mail-status", "mail-emails", "stats", "applications", "application"].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
@@ -70,7 +73,7 @@ export default function Inbox() {
   const s = st.data!;
   const items = (list.data ?? []).filter((m) => !m.ignored);
   const unmatched = items.filter((m) => !m.application_id);
-  const matched = items.filter((m) => m.application_id);
+  const matched = items.filter((m) => m.application_id && (!kind || m.kind === kind));
   const counts = s.counts;
 
   return (
@@ -105,11 +108,18 @@ export default function Inbox() {
           {(["received", "assessment", "interview", "offer", "rejected"] as const).map((k) => {
             const Icon = KIND[k].icon;
             return (
-              <div key={k} className="card p-3">
+              <button
+                key={k}
+                type="button"
+                onClick={() => setKind(kind === k ? null : k)}
+                aria-pressed={kind === k}
+                className={cx("card p-3 text-left transition hover:border-accent/60",
+                  kind === k && "border-accent ring-1 ring-accent/40")}
+              >
                 <p className="flex items-center gap-1.5 text-xs text-ink-2"><Icon className={cx("h-3.5 w-3.5", KIND[k].cls)} aria-hidden />
                   {{ received: "Confirmations", assessment: "Assessments", interview: "Interviews", offer: "Offers", rejected: "Rejections" }[k]}</p>
                 <p className="tabular mt-1 text-2xl font-semibold text-ink">{counts[k] ?? 0}</p>
-              </div>
+              </button>
             );
           })}
         </div>
@@ -131,9 +141,16 @@ export default function Inbox() {
         </Card>
       )}
 
-      <Card title="Job emails">
+      <Card
+        title={kind ? `${{ received: "Confirmations", assessment: "Assessments", interview: "Interviews", offer: "Offers", rejected: "Rejections", other: "Other" }[kind]} · ${matched.length}` : "Job emails"}
+        action={kind ? (
+          <button type="button" onClick={() => setKind(null)} className="inline-flex items-center gap-1 text-xs text-ink-3 hover:text-ink">
+            <X className="h-3.5 w-3.5" /> Show all
+          </button>
+        ) : undefined}
+      >
         {list.isLoading ? <Loading /> : matched.length === 0 ? (
-          <EmptyState icon={InboxIcon} title={s.configured ? "No job emails matched yet" : "Not connected yet"}>
+          <EmptyState icon={InboxIcon} title={kind ? "None of these yet" : s.configured ? "No job emails matched yet" : "Not connected yet"}>
             {s.configured ? "Confirmations, interview invites, tests, rejections and offers show up here, linked to their application." : "Follow the steps above."}
           </EmptyState>
         ) : (
@@ -164,6 +181,8 @@ function EmailRow({ m, onOpen, onChange, children }: { m: MailItem; onOpen: (id:
           ) : (
             <p className="mt-1 line-clamp-2 text-xs text-ink-2">{m.snippet}</p>
           )}
+          {m.kind === "assessment" && <DueTimer m={m} />}
+          <EmailActions m={m} />
           {m.application?.added_from_email && onChange && (
             <Button size="sm" variant="ghost" className="ml-2" disabled={notMine.isPending} onClick={() => notMine.mutate()}
                     title="Removes the application the app added from this email">Not mine</Button>
@@ -172,5 +191,79 @@ function EmailRow({ m, onOpen, onChange, children }: { m: MailItem; onOpen: (id:
         </div>
       </div>
     </li>
+  );
+}
+
+
+/** "Open in Gmail" for every email; "Find links" pulls the test / interview / meeting links out of it (read live). */
+function EmailActions({ m }: { m: MailItem }) {
+  const [show, setShow] = useState(false);
+  const links = useQuery({ queryKey: ["mail-links", m.id], queryFn: () => api.mailLinks(m.id), enabled: show, staleTime: 5 * 60_000 });
+  const wantsLinks = m.kind === "assessment" || m.kind === "interview" || m.kind === "offer";
+  return (
+    <div className="mt-1.5">
+      <div className="flex flex-wrap items-center gap-3 text-xs">
+        {m.gmail_url && (
+          <a href={m.gmail_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-accent-ink hover:underline">
+            <ExternalLink className="h-3 w-3" aria-hidden /> Open in Gmail
+          </a>
+        )}
+        <button type="button" onClick={() => setShow((v) => !v)}
+                className={cx("inline-flex items-center gap-1 hover:underline", wantsLinks ? "text-accent-ink" : "text-ink-3")}>
+          <Link2 className="h-3 w-3" aria-hidden /> {show ? "Hide links" : wantsLinks ? "Find the links" : "Links"}
+        </button>
+      </div>
+      {show && (
+        <div className="mt-2 rounded-lg border border-line p-2">
+          {links.isLoading ? (
+            <p className="flex items-center gap-1.5 text-xs text-ink-3"><Loader2 className="h-3 w-3 animate-spin" /> Reading the email…</p>
+          ) : links.data?.error ? (
+            <p className="text-xs text-critical">{links.data.error}</p>
+          ) : !links.data?.links.length ? (
+            <p className="text-xs text-ink-3">No links in this email. Open it in Gmail instead.</p>
+          ) : (
+            <ul className="space-y-1">
+              {links.data.links.map((l) => (
+                <li key={l.url} className="flex min-w-0 items-center gap-2 text-xs">
+                  {l.action && <span className="shrink-0 rounded bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent-ink">Action</span>}
+                  <a href={l.url} target="_blank" rel="noreferrer" className="min-w-0 truncate text-ink hover:text-accent-ink hover:underline" title={l.url}>
+                    {l.text || l.url}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+
+/** Live countdown to an assessment's deadline (from the email). Amber under a day, red under 6 hours. */
+function DueTimer({ m }: { m: MailItem }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(t);
+  }, []);
+  if (!m.due_at) {
+    return <p className="mt-1.5 text-xs text-ink-3">No deadline in the email: open it to check, and do it soon.</p>;
+  }
+  const due = new Date(m.due_at.endsWith("Z") ? m.due_at : `${m.due_at}Z`).getTime();
+  const left = due - now;
+  const abs = Math.abs(left);
+  const d = Math.floor(abs / 86_400_000), h = Math.floor((abs % 86_400_000) / 3_600_000), min = Math.floor((abs % 3_600_000) / 60_000);
+  const span = d ? `${d}d ${h}h` : h ? `${h}h ${min}m` : `${min}m`;
+  const tone = left < 0 ? "border-critical/50 bg-critical/10 text-critical"
+    : left < 6 * 3_600_000 ? "border-critical/50 bg-critical/10 text-critical"
+    : left < 86_400_000 ? "border-warning/50 bg-warning/10 text-warning" : "border-line bg-surface-2 text-ink-2";
+  return (
+    <p className="mt-1.5 flex flex-wrap items-center gap-2 text-xs">
+      <span className={cx("inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-medium tabular", tone)}>
+        {left < 0 ? `Overdue by ${span}` : `Due in ${span}`}
+      </span>
+      <span className="text-ink-3">{new Date(due).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</span>
+    </p>
   );
 }

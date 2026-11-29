@@ -87,6 +87,8 @@ def is_ai_interview(mail: Mail, head: str | None = None) -> bool:
             and RECORDED.search(head) is not None)
 
 
+REGISTERED = re.compile(r"registration .{0,80}(is |has been )?(confirmed|successful|complete)|successfully registered|"
+                        r"you('ve| have) (successfully )?registered", re.I)
 CONDITIONAL = re.compile(r"\b(if|in case|should|whether|unless|may|might|once|when)\b[^.!?]{0,140}$", re.I)
 
 
@@ -127,7 +129,9 @@ def classify(mail: Mail) -> str:
             return "received"
         return "interview"
     # "We have received your application || HackerRank": the company is a test platform, the email is a receipt
-    if RECEIVED.search(mail.subject) and not re.search(r"\b(test|assessment|assignment|challenge|quiz)", mail.subject, re.I):
+    # "Your registration for Ensemble Global's 2027 Internship Programme is confirmed": a sign-up receipt
+    if (RECEIVED.search(mail.subject) or REGISTERED.search(mail.subject)) and \
+            not re.search(r"\b(test|assessment|assignment|challenge|quiz)", mail.subject, re.I):
         return "interview" if INVITE.search(head) else "received"
     if ASSESSMENT.search(mail.subject):
         return "assessment"

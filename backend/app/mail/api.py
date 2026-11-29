@@ -35,12 +35,24 @@ def _setting(session: Session, key: str):
         return None
 
 
+def _gmail_url(message_id: str | None) -> str | None:
+    """Opens this exact email in Gmail (in your browser, signed in as the inbox the app reads)."""
+    from urllib.parse import quote
+
+    if not message_id or not message_id.startswith("<"):
+        return None
+    who = gmail_settings().get("address")
+    q = quote(f"rfc822msgid:{message_id.strip('<>')}", safe="")
+    return f"https://mail.google.com/mail/u/{quote(who) if who else 0}/#search/{q}"
+
+
 def _email_out(r: EmailRecord) -> dict:
     app = r.application
     return {"id": r.id, "received_at": r.received_at, "sender": r.sender, "subject": r.subject,
             "snippet": strip_css(r.snippet),
             "kind": r.kind, "label": LABEL.get(r.kind, r.kind), "applied": r.applied, "ignored": r.ignored,
-            "match_note": r.match_note, "application_id": r.application_id,
+            "match_note": r.match_note, "application_id": r.application_id, "gmail_url": _gmail_url(r.message_id),
+            "due_at": r.due_at,
             "application": {"company": app.job.company, "title": app.job.title, "status": app.status.value,
                             "added_from_email": app.job.source == EMAIL_SOURCE} if app else None}
 
@@ -136,7 +148,8 @@ def test_notification(session: Session = Depends(get_session), settings: Setting
     channels = list(profile.settings.notifications or [])
     n = session.scalar(select(func.count()).select_from(Notification)) or 0
     sent = notify(session, channels, f"test:{n + 1}", "Test notification",
-                  "Notifications from your Job Applications app are working.", email=True)
+                  "Notifications from your Job Applications app are working. Click to open the Inbox.", email=True,
+                  path="/inbox")
     row = session.scalar(select(Notification).order_by(Notification.id.desc()).limit(1))
     return {"sent": sent, "channels": row.channels if row else "", "error": row.error if row else None}
 
@@ -154,3 +167,24 @@ def security_codes() -> dict:
         return {"codes": recent_codes(GmailReader(cfg["address"], cfg["password"]))}
     except Exception as exc:  # noqa: BLE001
         return {"codes": [], "error": str(exc).splitlines()[0][:200]}
+
+
+@router.get("/emails/{email_id}/links")
+def email_links(email_id: int, session: Session = Depends(get_session)) -> dict:
+    """The test / interview / scheduling links in this email, read live from your inbox (read-only, not saved)."""
+    from app.mail.imap import GmailReader
+    from app.mail.links import extract_links
+
+    r = session.get(EmailRecord, email_id)
+    if r is None:
+        raise HTTPException(404, "Email not found")
+    cfg = gmail_settings()
+    if not cfg.get("address") or not cfg.get("password"):
+        return {"links": [], "error": "Gmail isn't connected"}
+    try:
+        raw = GmailReader(cfg["address"], cfg["password"]).raw_by_message_id(r.message_id)
+    except Exception as exc:  # noqa: BLE001
+        return {"links": [], "error": str(exc).splitlines()[0][:200]}
+    if raw is None:
+        return {"links": [], "error": "That email isn't in your inbox any more"}
+    return {"links": extract_links(raw)}

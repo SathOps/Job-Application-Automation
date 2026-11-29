@@ -69,6 +69,8 @@ export interface MailItem {
   match_note: string | null;
   application_id: number | null;
   application: { company: string; title: string; status: AppStatus; added_from_email: boolean } | null;
+  gmail_url?: string | null;
+  due_at?: string | null;
 }
 
 export interface AssistStatus {
@@ -336,6 +338,8 @@ export const api = {
   mailLink: (id: number, applicationId: number) =>
     request<MailItem>(`/api/mail/emails/${id}/link`, { method: "POST", body: JSON.stringify({ application_id: applicationId }) }),
   mailIgnore: (id: number) => request<MailItem>(`/api/mail/emails/${id}/ignore`, { method: "POST" }),
+  mailLinks: (id: number) =>
+    request<{ links: { url: string; text: string; action: boolean }[]; error?: string }>(`/api/mail/emails/${id}/links`),
   testNotification: () => request<{ sent: boolean; channels: string; error: string | null }>("/api/mail/test-notification", { method: "POST" }),
   assistStatus: () => request<AssistStatus>("/api/assist/status"),
   stopFill: () => request<{ stopping: boolean }>("/api/apply/stop", { method: "POST" }),

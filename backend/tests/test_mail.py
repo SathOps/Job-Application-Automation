@@ -114,9 +114,9 @@ def sent(monkeypatch):
     """Capture notifications instead of showing / emailing them."""
     out = []
 
-    def fake(session, channels, key, title, body, *, email=False, later=None):
-        return notify(session, ["mac", "email"], key, title, body, email=email, later=later,
-                      mac=lambda t, b: out.append(("mac", t)), mailer=lambda t, b: out.append(("email", t)))
+    def fake(session, channels, key, title, body, *, email=False, later=None, path=None):
+        return notify(session, ["mac", "email"], key, title, body, email=email, later=later, path=path,
+                      mac=lambda t, b, p=None: out.append(("mac", t)), mailer=lambda t, b, p=None: out.append(("email", t)))
 
     monkeypatch.setattr(sync, "notify", fake)
     return out
@@ -585,3 +585,22 @@ def test_a_receipt_from_a_test_platform_company_is_a_receipt():
     assert classify(m) == "received"
     t = mail("Your HackerRank test for the SDE Intern role", "Please complete the coding test within 48 hours.")
     assert classify(t) == "assessment"
+
+
+
+def test_notification_opens_the_page_it_is_about(monkeypatch):
+    import app.notify as n
+
+    calls = []
+    monkeypatch.setattr(n, "_notifier", lambda: "/opt/homebrew/bin/terminal-notifier")
+    monkeypatch.setattr(n.sys, "platform", "darwin")
+    monkeypatch.setattr(n.subprocess, "run", lambda args, **k: calls.append(args))
+    n.mac_notify("Interview invite from Acme", "Subject", "/inbox?kind=interview")
+    assert calls and calls[0][0].endswith("terminal-notifier")
+    assert calls[0][calls[0].index("-open") + 1] == "http://127.0.0.1:8000/inbox?kind=interview"
+
+
+def test_a_registration_confirmation_is_a_receipt_not_a_test():
+    m = mail("Your registration for Ensemble Global's 2027 Internship Programme is confirmed",
+             "You'll receive the online assessment link and test schedule soon.", sender="MyCareernet <alerts@mycareernet.co>")
+    assert classify(m) == "received"

@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app import tracker
+from app.mail.deadline import find_deadline
 from app.mail.classify import (Candidate, classify, company_from_mail, company_tokens, is_ai_interview, match,
                                 title_from_mail)
 from app.mail.imap import GmailReader, Mail, gmail_settings
@@ -160,7 +161,8 @@ def process(session: Session, mails: list[Mail], profile: Profile, later: list |
             continue
         kind = classify(m)
         rec = EmailRecord(message_id=m.message_id[:500], received_at=m.received_at, sender=m.sender[:500],
-                          subject=m.subject[:1000], snippet=m.body[:600], kind=kind)
+                          subject=m.subject[:1000], snippet=m.body[:600], kind=kind,
+                          due_at=find_deadline(f"{m.subject}\n{m.body}", m.received_at) if kind == "assessment" else None)
         session.add(rec)
         session.flush()
         if kind == "other":
@@ -185,7 +187,7 @@ def process(session: Session, mails: list[Mail], profile: Profile, later: list |
                      "rejected": f"Update from {who}"}[kind]
             body = m.subject + ("" if app else " (not matched to an application yet: link it on the Inbox page)")
             if notify(session, channels, f"email:{m.message_id}"[:200], title, body, email=kind != "rejected",
-                      later=later):
+                      later=later, path=f"/inbox?kind={kind}"):
                 stats["notified"] += 1
     session.flush()
     return stats

@@ -91,6 +91,28 @@ class GmailReader:
         self.address, self.password = address, app_password
         self.imap_factory = imap_factory or (lambda: imaplib.IMAP4_SSL(GMAIL_IMAP))
 
+    def raw_by_message_id(self, message_id: str) -> bytes | None:
+        """One email's raw bytes, found by its Message-ID (read-only, never marked read)."""
+        if not re.fullmatch(r"<[^\s\"\\<>]+>", message_id or ""):
+            return None
+        conn = self.imap_factory()
+        try:
+            conn.login(self.address, self.password)
+            typ, _ = conn.select("INBOX", readonly=True)  # EXAMINE: read-only
+            if typ != "OK":
+                raise RuntimeError("Couldn't open the inbox")
+            typ, data = conn.uid("SEARCH", "HEADER", "Message-ID", f'"{message_id}"')
+            uids = (data[0] or b"").split() if typ == "OK" else []
+            if not uids:
+                return None
+            typ, full = conn.uid("FETCH", uids[-1], "(BODY.PEEK[])")  # PEEK: never marks it as read
+            return full[0][1] if typ == "OK" and full and isinstance(full[0], tuple) else None
+        finally:
+            try:
+                conn.logout()
+            except Exception:  # noqa: BLE001
+                pass
+
     def search(self, gmail_query: str, limit: int = 30) -> list[Mail]:
         """Emails matching a Gmail search (read-only, never marked read), oldest first."""
         conn = self.imap_factory()
