@@ -355,7 +355,8 @@ def run_discovery(factory: sessionmaker[Session], settings: Settings, *, run_id:
 
             notify(session, list(profile.settings.notifications or []), f"discovery:{run.id}",
                    f"{run.apps_queued} new job{'s' if run.apps_queued != 1 else ''} to apply to",
-                   f"Found {run.jobs_new} new jobs, {run.jobs_matched} good matches. Open the dashboard to apply.")
+                   f"Found {run.jobs_new} new jobs, {run.jobs_matched} good matches. Open the dashboard to apply.",
+                   path="/jobs")
         run.status = "done"
         run.progress = None
         run.finished_at = utcnow()

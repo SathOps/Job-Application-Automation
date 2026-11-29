@@ -459,7 +459,10 @@ class AnswerEngine:
             return self._yn(f, False)
         # employee / former employee of this company or its group
         if re.search(r"(currently|presently) (an? )?employ(ee|ed)|are you a current .{0,40}employee|employee of (a|an|any) |"
-                     r"(have you|ever) (ever )?worked (at|for) .{0,40}(past|before|previously)|worked at .{0,40} in the past", q):
+                     r"(have you|ever) (ever )?worked (at|for) .{0,40}(past|before|previously)|worked at .{0,40} in the past|"
+                     r"(have you|were you) (ever )?(been )?(employed|engaged|associated) (by|with|at)|"
+                     r"(currently|formerly|previously) (or (formerly|previously) )?(have been |been )?(associated|employed|worked)|"
+                     r"(former|ex-?) ?(employee|intern|contractor) (of|at)", q):
             orgs = [o.lower() for o in self._past_orgs() if o]
             hit = any(re.search(rf"\b{re.escape(w)}\b", q) for o in orgs for w in o.replace("(", " ").split() if len(w) > 3)
             return self._yn(f, hit)
@@ -467,12 +470,21 @@ class AnswerEngine:
             return self._yn(f, False)
 
         # where you'll work: you're willing to relocate and work from any office
+        lives_there = None
         if re.search(r"currently (based|located|living|reside) in the (united states|us|usa)|reside in the (us|united states)", q):
-            return self._yn(f, False)
-        if re.search(r"(reside|live) (in|within|near).{0,60}(commut|location|distance)|within commut", q) and \
+            lives_there = False
+        elif re.search(r"(reside|live) (in|within|near).{0,60}(commut|location|distance)|within commut", q) and \
                 not re.search(r"willing|relocat", q):
             here = (i.city or "").lower()
-            return self._yn(f, bool(here) and here in (self.job.location or "").lower())
+            lives_there = bool(here) and here in (self.job.location or "").lower()
+        if lives_there is not None:
+            if lives_there or f.kind == "checkbox":
+                return self._yn(f, lives_there)
+            # you don't live there, but you'll move (2026-11-29: "say im open to relocation")
+            if f.kind in ("text", "textarea"):
+                return P("No, but I'm open to relocating", "Open to relocation")
+            return P(["No, but I am willing to relocate", "Willing to relocate", "No, but willing to relocate",
+                      "Open to relocation", "No"], "Open to relocation")
         if re.search(r"which .{0,30}office.{0,30}prefer|ideal work location|preferred office", q) and f.options:
             return P(["No preference", "Either", "Any", "Open to any", "Flexible"])
         if re.search(r"in[- ]office|in-person|on-?site|work (from|in|at) (our|the) .{0,60}(office|hq|headquarters)|"
@@ -543,6 +555,8 @@ class AnswerEngine:
                 return self._yn(f, True)
         # confirmations and notices you have to accept to apply
         if re.search(r"i confirm (that )?all (the )?(answers|information)|true and correct|accurate and complete|"
+                     r"(true|accurate|correct|complete),? (and )?(true|accurate|correct|complete)|"
+                     r"i (certify|confirm) that (all )?(the )?information|"
                      r"i understand that .{0,60}(ai|artificial intelligence)|agree to comply with", q):
             return self._yn(f, True)
         if re.search(r"^privacy( disclosure| notice| policy| acknowledgement)?$", q):
@@ -749,7 +763,12 @@ class AnswerEngine:
         # --- work authorization, visa, relocation, office
         if re.search(r"sponsor|visa", L):
             needs = self._needs_auth(L)
-            return P("Yes" if needs else "No", self._auth_note(L, needs))
+            note = self._auth_note(L, needs)
+            if f.options and not any(re.match(r"\s*(yes|no)\b", o, re.I) for o in f.options):
+                # "OPT / H1B / TN / None / Other", "Citizen / … / Require Sponsorship"
+                return P(["Require Sponsorship", "Requires sponsorship", "Will require sponsorship", "Yes", "Visa Holder"]
+                         if needs else ["None", "Not required", "No sponsorship required", "Do not require", "No"], note)
+            return P("Yes" if needs else "No", note)
         if re.search(r"authori[sz]ed to work|work authori[sz]ation|eligible to work|legally (permitted|allowed|able)|"
                      r"right to work|permit(ted)? to work", L):
             ok = self._authorized(L)

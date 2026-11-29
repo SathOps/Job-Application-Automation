@@ -376,3 +376,49 @@ def test_confirm_only_lists_get_the_confirm_wording(session):
     f = Field(key="k", label="I confirm all answers provided by me within this application are true and correct.",
               kind="combobox", required=True, options=["Confirmed"])
     assert choose_option(f.options, e.answer(f).value) == "Confirmed"
+
+
+def test_sponsorship_with_non_yes_no_options(session):
+    from app.apply.fill import choose_option
+
+    us = _job_engine(session, "San Francisco, CA", False)
+    us.p = us.p.model_copy(update={"work_authorization": {"needs_sponsorship": {"India": False, "United States": False,
+                                                                                "other_countries": True}}})
+    uk = _job_engine(session, "London, UK", False)
+    f1 = Field(key="k", label="Will you now or at any time in the future require sponsorship for employment visa status (e.g. H1B, OPT)?",
+               kind="radio", required=True, options=["OPT", "H1B", "TN", "None", "Other"])
+    f2 = Field(key="k", label="Do you now, or will you in the future, require sponsorship for employment visa status to work legally for our company?",
+               kind="combobox", required=True, options=["Citizen", "Permanent Resident", "Visa Holder", "Require Sponsorship"])
+    assert choose_option(f1.options, us.answer(f1).value) == "None"            # US: no sponsorship needed
+    assert choose_option(f2.options, uk.answer(f2).value) == "Require Sponsorship"
+
+
+@pytest.mark.parametrize("label", [
+    "Have you worked at Snowflake in the past in a Full-time, Part-time, contractor or Intern capacity?",
+    "Have you been employed by Tower Research Capital before?",
+    "Please confirm if you are currently or formerly have been associated with Deloitte or any of its subsidiary entities",
+    "Are you a former employee of Acme?",
+])
+def test_never_worked_at_the_company_before(session, label):
+    assert ask(_job_engine(session, "San Francisco, CA", False), label) == "No"
+
+
+def test_certify_everything_is_true(session):
+    e = _job_engine(session, "San Francisco, CA", False)
+    assert ask(e, "I certify that all information I have provided in order to apply for this position with Akuna is "
+                  "true, complete, and accurate.") == "Yes"
+
+
+
+@pytest.mark.parametrize("label", ["Do you reside in the location for this job posting or within commutable distance?",
+                                   "Are you currently based in the United States?"])
+def test_not_living_there_but_open_to_relocating(session, label):
+    from app.apply.fill import choose_option
+
+    e = _job_engine(session, "London, UK", False)
+    assert ask(e, label, "text").startswith("No, but I'm open to relocating")
+    f = Field(key="k", label=label, kind="radio", required=True, options=["Yes", "No, but I am willing to relocate", "No"])
+    assert choose_option(f.options, e.answer(f).value) == "No, but I am willing to relocate"
+    assert ask(e, label + " — on", "checkbox") is False
+    assert ask(e, "Are you open to relocating to Berlin?") == "Yes"
+    assert ask(e, "Are you comfortable working from our Singapore office?") == "Yes"

@@ -1,7 +1,7 @@
 """Auto-submit (you turned it on 2026-11-28): the ONLY code in the app that presses a Submit button.
 
 It submits only when ALL of these hold, otherwise the filled form stays open in Chrome for you:
-- the site needs no account (Greenhouse, Ashby company career pages), so there's nothing to get banned;
+- the site needs no account (Greenhouse company career pages), so there's nothing to get banned;
 - every answer came from your profile or your saved answers: nothing written or chosen by the AI;
 - nothing required is missing and your resume is attached;
 - no CAPTCHA is showing (they're never solved or worked around: you handle those).
@@ -17,8 +17,8 @@ import time
 
 from app.apply import platforms
 
-AUTO_SOURCES = ("greenhouse", "ashby")  # no login, no account: nothing that can be banned (Lever rejects automated
-# browsers, so its jobs go through the extension in your own Chrome)
+AUTO_SOURCES = ("greenhouse",)  # no account involved; Lever and Ashby reject automated browsers (spam flags,
+# CAPTCHAs), so their jobs go through the extension in your own Chrome
 TRUSTED = {"profile", "answer_bank", "resume", "skipped"}  # where an answer may come from for auto-submit
 
 # The form's own submit button, per site (the generic one last)

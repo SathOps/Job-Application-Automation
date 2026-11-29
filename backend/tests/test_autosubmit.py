@@ -53,7 +53,7 @@ def test_never_clicks_past_a_captcha(browser):
 def test_success_words_already_on_the_page_are_not_a_confirmation(browser):
     page = page_with(browser, desc="Once your application has been received, our team will review it.",
                      on_submit="")  # the click does nothing: the site never confirmed
-    ok, what = autosubmit.submit(page, "ashby", wait_seconds=2)
+    ok, what = autosubmit.submit(page, "greenhouse", wait_seconds=2)
     assert not ok and "didn't confirm" in what
     page.close()
 
@@ -67,7 +67,7 @@ def test_a_site_error_after_submit_is_left_for_you(browser):
 
 def test_sites_with_your_account_are_never_submitted(browser):
     page = page_with(browser)
-    for source in ("lever", "linkedin", "wellfound", "internshala", "workday", "smartrecruiters", "naukri", "unstop"):
+    for source in ("lever", "ashby", "linkedin", "wellfound", "internshala", "workday", "smartrecruiters", "naukri", "unstop"):
         ok, _ = autosubmit.submit(page, source, wait_seconds=1)
         assert not ok
     assert page.evaluate("window.clicks") == 0
@@ -79,9 +79,10 @@ ROW = dict(label="First Name", required=True, value="Test", source="profile")
 
 @pytest.mark.parametrize(("source", "rows", "resume", "held"), [
     ("greenhouse", [ROW, dict(ROW, label="Resume", source="resume")], "/r.pdf", None),
-    ("ashby", [ROW, dict(ROW, label="Visa?", source="answer_bank")], "/r.pdf", None),
+    ("greenhouse", [ROW, dict(ROW, label="Visa?", source="answer_bank")], "/r.pdf", None),
     ("lever", [ROW], "/r.pdf", "Lever"),
-    ("ashby", [ROW, dict(ROW, label="Why us?", source="ai")], "/r.pdf", "AI-written"),
+    ("greenhouse", [ROW, dict(ROW, label="Why us?", source="ai")], "/r.pdf", "AI-written"),
+    ("ashby", [ROW], "/r.pdf", "Ashby"),
     ("greenhouse", [ROW], None, "Resume"),
     ("greenhouse", [ROW, dict(ROW, label="Notice", value=None, source="missing")], "/r.pdf", "unanswered"),
     ("wellfound", [ROW], "/r.pdf", "account"),
@@ -161,7 +162,7 @@ def test_the_picture_challenge_after_submit_is_reported_as_a_captcha(browser):
     show = ('document.body.insertAdjacentHTML("beforeend", \'<iframe title="recaptcha challenge expires in two minutes" '
             'src="https://www.google.com/recaptcha/enterprise/bframe?k=x" style="width:400px;height:500px"></iframe>\');')
     page = page_with(browser, on_submit=show)
-    ok, what = autosubmit.submit(page, "ashby", wait_seconds=3)
+    ok, what = autosubmit.submit(page, "greenhouse", wait_seconds=3)
     assert not ok and "CAPTCHA" in what
     page.close()
 

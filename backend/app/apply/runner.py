@@ -357,8 +357,10 @@ def run_apply(factory: sessionmaker[Session], settings: Settings, *, run_id: int
                 parts.append(f"{run.practiced} form{'s' if run.practiced != 1 else ''} filled: check and submit them")
             if run.paused:
                 parts.append(f"{run.paused} waiting on your answers")
+            page = "/applications?status=ready_to_submit" if run.practiced else \
+                "/applications?status=submitted" if run.submitted and not run.paused else "/questions"
             notify(s, list(profile.settings.notifications or []), f"fill:{run_id}", "Forms ready for you",
-                   "; ".join(parts) + ".")
+                   "; ".join(parts) + ".", path=page)
         run.status = "done"
         run.progress = None
         run.finished_at = utcnow()

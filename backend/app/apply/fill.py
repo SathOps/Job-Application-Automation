@@ -122,10 +122,16 @@ def fill_field(page, f: Field, value, *, resume_path: str | None = None) -> Fill
             loc.set_input_files(resume_path)
             return FillResult(True, resume_path.rsplit("/", 1)[-1])
         if f.kind == "checkbox":
+            try:
+                ticked = loc.is_checked(timeout=3000)
+            except Exception:  # noqa: BLE001
+                ticked = None
             if bool(value):
-                loc.check(force=True)
-            else:
+                if ticked is not True:
+                    loc.check(force=True)
+            elif ticked:
                 loc.uncheck(force=True)
+            # an unticked box that should stay unticked needs no click (custom boxes timed out on "uncheck")
             return FillResult(True, "Checked" if value else "Unchecked")
         if f.kind == "select":
             pick = choose_option(f.options, value)

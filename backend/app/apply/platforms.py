@@ -25,7 +25,9 @@ PLATFORMS = {
     "greenhouse": Platform("greenhouse", "#first_name, input[name='job_application[first_name]']"),
     # Lever is NOT here: it rejects forms sent from an automated browser ("There was an error verifying your
     # application"), even after you solve its CAPTCHA. Lever jobs open in your own Chrome via the extension.
-    "ashby": Platform("ashby", "#_systemfield_name, input[name=_systemfield_name]"),
+    # Ashby is NOT here either (2026-11-29): its spam filter flagged a form sent from the app's automated Chrome
+    # ("Your application submission was flagged as possible spam") and showed picture CAPTCHAs. Ashby jobs open in
+    # your own Chrome via the extension, like Lever.
 }
 
 
