@@ -1,0 +1,96 @@
+"""Workday's "My Experience" and "Application Questions" steps, on a local page that behaves like Workday:
+Add buttons that create numbered blocks, dropdowns that are buttons, Month/Year boxes, and a skills search that
+only searches on Enter. Runs the extension's page script in headless Chrome against the real answer API."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+import yaml
+from fastapi.testclient import TestClient
+
+from app.main import create_app
+from tests.conftest import FIXTURE_PROFILE
+
+EXT = Path(__file__).resolve().parents[2] / "extension"
+PAGE = Path(__file__).parent / "fixtures" / "workday.html"
+URL = "https://acme.wd5.myworkdayjobs.com/en-US/careers/job/Hyderabad/ML-Intern_R123/apply"
+
+
+@pytest.fixture
+def wd_client(settings, tmp_path):
+    raw = yaml.safe_load(FIXTURE_PROFILE.read_text())
+    raw["experience"] = [
+        {"title": "AI Intern (promoted to Senior Intern)", "organization": "Example Labs", "location": "Hyderabad",
+         "start": "2026-05", "end": "2026-06", "bullets": ["Built A.", "Shipped B."]},
+        {"title": "Freelance Designer", "organization": "Self-employed", "location": "Hyderabad", "start": "2023-01",
+         "end": None, "bullets": ["Designed C."]},
+    ]
+    raw["education"][0].update({"start": "2023-08", "end": "2027-05", "cgpa": 7.72, "cgpa_scale": 10})
+    raw["spoken_languages"] = [{"language": "English", "level": "Fluent", "proficiency": "Advanced"}, {"language": "Telugu", "level": "Native"}]
+    raw.setdefault("skills", {})["languages"] = {"strong": ["Python", "Java", "SQL"]}
+    path = tmp_path / "profile.yaml"
+    path.write_text(yaml.safe_dump(raw, allow_unicode=True))
+    app = create_app(replace(settings, profile_path=path))
+    with TestClient(app) as c:
+        yield c
+    app.state.engine.dispose()
+
+
+def test_workday_experience_and_questions_are_filled(wd_client, browser):
+    page = browser.new_page()
+    page.route(URL, lambda route: route.fulfill(status=200, content_type="text/html", body=PAGE.read_text()))
+    page.goto(URL)
+    page.add_script_tag(content=(EXT / "page.js").read_text())
+
+    blocks = wd_client.get("/api/assist/ping").json()["blocks"]
+    assert blocks == {"work experience": 2, "education": 1, "language": 2}
+    assert page.evaluate("(c) => window.__jobAppFill.addBlocks(c)", blocks) == 5
+    assert page.evaluate("(c) => window.__jobAppFill.addBlocks(c)", blocks) == 0  # never more than you have
+    assert page.locator("h4").all_inner_texts() == ["Work Experience 1", "Work Experience 2", "Education 1",
+                                                     "Language 1", "Language 2"]
+
+    fields = page.evaluate("window.__jobAppFill.scan()")
+    by = {(f["section"], f["label"].rstrip("*✱ ").strip()): f for f in fields}
+    assert ("Work Experience 1", "From Month") in by and ("Education 1", "To (Actual or Expected) Year") in by
+    assert by[("", "Are you at least 18 years old?")]["kind"] == "combobox"
+    assert by[("Education 1", "Degree")]["kind"] == "combobox"
+    payload = [{k: f.get(k) for k in ("key", "label", "kind", "required", "id", "name", "maxlength", "section", "current")}
+               | {"options": f.get("options") or []} for f in fields]
+    res = wd_client.post("/api/assist/answers", json={"url": URL, "page_title": "ML Intern - Acme", "fields": payload}).json()
+    out = page.evaluate("(p) => window.__jobAppFill.fill(p)", {"answers": res["answers"], "unresolved": res["unresolved"],
+                                                                "fields": fields, "resume": None})
+    assert out["failed"] == 0, out
+
+    v = page.input_value
+    assert v("#jt-1") == "AI Intern" and v("#co-1") == "Example Labs" and v("#loc-1") == "Hyderabad, India"
+    assert v("#from-w1-Month") == "05" and v("#from-w1-Year") == "2026" and v("#to-w1-Year") == "2026"
+    assert v("#rd-1") == "- Built A.\n- Shipped B." and not page.is_checked("#cur-1")
+    assert v("#jt-2") == "Freelance Designer" and page.is_checked("#cur-2") and v("#to-w2-Year") == ""
+    assert v("#sc-1") == "Example University" and v("#gpa-1") == "7.72"
+    assert v("#from-e1-Year") == "2023" and v("#to-e1-Year") == "2027"
+    text = page.inner_text
+    assert text("#deg-1") == "Bachelor of Technology"
+    assert text("#ln-1") == "English" and text("#ln-2") == "Telugu" and page.is_checked("#fl-1")
+    assert text("#rd-l1") == "3 - Advanced" and text("#rd-l2") == "5 - Native"  # your English level; Telugu native
+    assert text("#q18") == "Yes" and text("#qexp") == "No" and text("#qboard") == "No"
+    assert {"Python", "Java", "SQL"} <= set(page.locator(".chip").all_inner_texts())
+    assert page.locator("[role=listbox]").count() == 0           # no list left open
+    assert page.evaluate("window.nextClicked") is False           # never presses Save and Continue
+
+    # what you change before submitting is read back from the button dropdowns too
+    got = page.evaluate("(k) => window.__jobAppFill.readValues(k)", [{"key": by[("", "Are you at least 18 years old?")]["key"],
+                                                                      "label": "Are you at least 18 years old?"}])
+    assert got[0]["value"] == "Yes"
+    page.close()
+
+
+def test_add_buttons_are_left_alone_off_workday(browser):
+    page = browser.new_page()
+    page.goto(PAGE.as_uri())
+    page.add_script_tag(content=(EXT / "page.js").read_text())
+    assert page.evaluate("window.__jobAppFill.addBlocks({'work experience': 2})") == 0
+    assert page.locator("h4").count() == 0
+    page.close()

@@ -16,6 +16,43 @@ def _norm(s: str) -> str:
     return re.sub(r"[^a-z0-9+]+", " ", s.lower()).strip()
 
 
+# What an option says when it means zero ("None", "No notice period", "Immediate", "Fresher")
+ZEROISH = re.compile(r"^\s*(none|no\b|nil|nothing|zero|n\s*/?\s*a\b|not applicable|immediate(ly)?|fresher|"
+                     r"not (currently )?serving|0(?![\d.,]))", re.I)
+_NUM = r"(\d[\d,]*(?:\.\d+)?)"
+RANGE = re.compile(rf"{_NUM}\s*(?:-|–|—|to)\s*{_NUM}")
+BELOW = re.compile(rf"(?:less than|under|below|up ?to|within|<=?|≤|max(?:imum)?)\s*(?:₹|rs\.?|inr|\$)?\s*{_NUM}", re.I)
+ABOVE = re.compile(rf"(?:more than|over|above|at least|greater than|>=?|≥)\s*(?:₹|rs\.?|inr|\$)?\s*{_NUM}|{_NUM}\s*\+", re.I)
+
+
+def _f(x: str) -> float:
+    return float(x.replace(",", ""))
+
+
+def by_meaning(options: list[str], want: str) -> str | None:
+    """A number (or zero) matched by what the options MEAN, not their words: 0 is "None" / "Immediate" / "0-15 days",
+    6 is "5 - 7 LPA", 20 days is "Less than 30 days". Used when no option says the answer word for word."""
+    m = re.search(_NUM, want)
+    if not m or len(_norm(want).split()) > 4:  # a number, maybe with a unit ("0", "6 LPA", "600000", "0 days")
+        return None
+    n = _f(m.group(1))
+    best, rank = None, (9, 0.0)
+    for o in options:
+        low = o.lower()
+        r = None
+        if n == 0 and ZEROISH.search(low):
+            r = (0, 0.0)
+        elif (g := RANGE.search(low)) and _f(g.group(1)) <= n <= _f(g.group(2)):
+            r = (1, _f(g.group(2)) - _f(g.group(1)))           # the narrowest range that holds it
+        elif (g := BELOW.search(low)) and n < _f(g.group(1)):
+            r = (2, _f(g.group(1)))                               # the smallest "less than" above it
+        elif (g := ABOVE.search(low)) and n >= _f(g.group(1) or g.group(2)):
+            r = (3, -_f(g.group(1) or g.group(2)))                # the largest "more than" below it
+        if r is not None and r < rank:
+            best, rank = o, r
+    return best
+
+
 def choose_option(options: list[str], wanted: str | list[str]) -> str | None:
     """Pick the option that means the same as `wanted` (a value or a list of acceptable values, best first)."""
     wants = [wanted] if isinstance(wanted, str) else list(wanted)
@@ -49,6 +86,10 @@ def choose_option(options: list[str], wanted: str | list[str]) -> str | None:
                 best, score = o, s
         if best and score >= 0.5:
             return best
+    for want in wants:  # nothing said it in words: what the options mean (0 = "None", 6 in "5-7 LPA")
+        hit = by_meaning(opts, want)
+        if hit:
+            return hit
     return None
 
 

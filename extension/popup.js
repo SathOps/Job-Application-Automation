@@ -2,7 +2,7 @@
 const API = "http://127.0.0.1:8000/api/assist";
 const $ = (id) => document.getElementById(id);
 let tab = null;
-let state = { applicationId: null, unresolved: [], next: null, filled: [], after: {} };
+let state = { applicationId: null, unresolved: [], next: null, filled: [], after: {}, blocks: {} };
 
 // Read what each field shows now, frame by frame: [{key: "frame|key", label, value}]
 async function readBack(items) {
@@ -52,6 +52,7 @@ async function init() {
   [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   try {
     const p = await api("/ping");
+    state.blocks = p.blocks || {};
     setText("conn", `Connected · ${p.name}`, "ok");
   } catch {
     setText("conn", "The app isn't running. Start it with ./run.sh", "bad");
@@ -98,6 +99,9 @@ $("fill").addEventListener("click", async () => {
   $("fill").disabled = true;
   setText("result", "Reading the form…");
   try {
+    // Workday: add one Work Experience / Education / Language block per entry in your profile first
+    const adds = await inPage((c) => window.__jobAppFill.addBlocks(c), [state.blocks]).catch(() => []);
+    if (adds.some((r) => r.result > 0)) await new Promise((r) => setTimeout(r, 800));
     const scans = await inPage(() => window.__jobAppFill.scan());
     const texts = await inPage(() => window.__jobAppFill.pageText(), [], false);
     const fields = [];

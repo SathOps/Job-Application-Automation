@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app import families, tracker
 from app.api import get_session, get_settings
-from app.apply.answers import COMPANY_SPECIFIC, SENSITIVE, WORK_AUTH, AnswerEngine, AnswerWriter, JobContext
+from app.apply.answers import SENSITIVE, AnswerEngine, AnswerWriter, JobContext, never_banked
 from app.apply.fill import choose_option
 from app.apply.formscan import Field, strip_noise
 from app.apply.platforms import fill_method
@@ -238,8 +238,12 @@ class SubmittedIn(BaseModel):
 @router.get("/ping")
 def ping(session: Session = Depends(get_session), settings: Settings = Depends(get_settings)) -> dict:
     _touch(session)
-    profile, _ = load_profile_with_raw(settings.profile_path)
-    return {"ok": True, "version": EXTENSION_VERSION, "name": profile.identity.preferred_name or profile.identity.first_name}
+    profile, raw = load_profile_with_raw(settings.profile_path)
+    # how many entries each "Add" section should get (Workday's Work Experience / Education / Languages)
+    blocks = {"work experience": len(raw.get("experience") or []), "education": 1 if raw.get("education") else 0,
+              "language": len(raw.get("spoken_languages") or [])}
+    return {"ok": True, "version": EXTENSION_VERSION, "blocks": blocks,
+            "name": profile.identity.preferred_name or profile.identity.first_name}
 
 
 @router.post("/match")
@@ -337,7 +341,7 @@ def answers(body: AnswersIn, request: Request, session: Session = Depends(get_se
 
     if app and unresolved:
         for u in unresolved:
-            if u["label"] and not COMPANY_SPECIFIC.search(u["label"]) and not WORK_AUTH.search(u["label"]):
+            if u["label"] and not never_banked(u["label"]):
                 tracker.record_question(session, u["label"], application=app)
     return {
         "application_id": app.id if app else None,
@@ -369,8 +373,8 @@ def learn(body: LearnIn, session: Session = Depends(get_session)) -> dict:
         label = strip_noise(label)
         if not label or not value or len(label) > 1000 or SENSITIVE.search(label):
             continue  # IDs, bank details and secrets are never remembered
-        if COMPANY_SPECIFIC.search(label) or WORK_AUTH.search(label):
-            continue  # per-company essays and per-country visa answers are never reused
+        if never_banked(label):
+            continue  # per-company essays, per-country visa answers and "how did you hear" are never reused
         q = tracker.record_question(session, label)
         tracker.answer_question(session, q, value[:8000])
         saved += 1

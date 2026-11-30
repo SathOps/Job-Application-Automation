@@ -31,7 +31,7 @@ def test_numbered_what_is_your_questions(engine):
     assert ask(engine, "1. What is your preferred location? *") == {
         "type": "Hyderabad", "want": ["Hyderabad", "Bangalore", "Bengaluru"]}
     assert "BTech" in ask(engine, "2. What is your Qualification?")
-    assert ask(engine, "3. Notice Period:")[0] == "Immediate"
+    assert ask(engine, "3. Notice Period:")[:2] == ["0", "Immediate"]  # 0 days (you said), which also picks "Immediate"
     assert ask(engine, "4. What is your work experience?")[0] == "Fresher"
     assert ask(engine, "5. Have you been associated with Bosch earlier", "radio") == "No"
     assert ask(engine, "6. What is your Gender?")[0] == "Male"
@@ -351,7 +351,7 @@ def test_generic_screening_questions(session):
     assert ask(e, "Degree Type — Undergraduate/Bachelors", "checkbox") is True
     assert ask(e, "Degree Type — Master's", "checkbox") is False
     assert ask(e, "Are you a current government official or were you one in the last five years?") == "No"
-    assert ask(e, "Are you a close relative of a government official?") is None          # about family: you answer
+    assert ask(e, "Are you a close relative of a government official?") == "No"  # you said: no such relatives (2026-11-30)
     assert ask(e, "Are you currently an employee of a WPP agency?") == "No"
     assert ask(e, "I confirm that my graduation date will be either Fall 2026 or Spring 2027") == "Yes"
     assert ask(e, "I'm a current student aiming to complete my degree in either Fall 2027 or Spring 2028.") == "No"
@@ -422,3 +422,55 @@ def test_not_living_there_but_open_to_relocating(session, label):
     assert ask(e, label + " — on", "checkbox") is False
     assert ask(e, "Are you open to relocating to Berlin?") == "Yes"
     assert ask(e, "Are you comfortable working from our Singapore office?") == "Yes"
+
+
+
+def test_how_did_you_hear_is_always_other(engine, session):
+    """Your standing choice (2026-11-30): every "How did you hear about us?" gets Other, even after a different
+    answer was saved for one company."""
+    q = tracker.record_question(session, "How did you hear about this opportunity?")
+    tracker.answer_question(session, q, "Search engine")
+    session.commit()
+    for label in ("How Did You Hear About Us?*", "How did you hear about this opportunity?",
+                  "How did you first hear about Akuna?", "Referral source", "Where did you find this job?"):
+        got = ask(engine, label)
+        assert (got[0] if isinstance(got, list) else got) == "Other", (label, got)
+
+
+def test_relatives_of_officials_and_agency_questions(engine):
+    """State Street-style questions (you said: no such relatives; you apply directly)."""
+    assert ask(engine, "Are you a relative of a current Public Official?") == "No"
+    assert ask(engine, "Are you a relative of a current senior level person or senior commercial person for a company "
+                       "other than State Street? (e.g. Chief Executive Officer, Chief Financial Officer)") == "No"
+    assert ask(engine, "If yes, what is your relationship with this individual? Enter N/A if not applicable.",
+               "textarea") == "N/A"
+    assert ask(engine, "If yes, please list the institution name and level of the individual. Enter N/A if not "
+                       "applicable.", "textarea") == "N/A"
+    assert ask(engine, "If yes, please explain.", "textarea") is None  # a follow-up about something else: not guessed
+    name = ask(engine, "Enter your name (required) and the name of your agency (if applicable) or N/A.", "textarea")
+    assert name.endswith("; agency: N/A") and not name.startswith("N/A")
+    f = Field(key="k", label="Please select one of the below options:", kind="combobox", required=True,
+              options=["I am an agency submitting a candidate", "I am applying directly as an individual candidate"])
+    assert engine.answer(f).value == "I am applying directly as an individual candidate"
+
+
+def test_salary_notice_and_relocation_standing_answers(engine):
+    """6 LPA negotiable everywhere (600000 where only digits fit), notice period 0, relocation needed only outside
+    your own city."""
+    engine.forms = {**engine.forms, "expected_salary_lpa": 6, "notice_period_days": 0}
+    assert ask(engine, "What is your salary expectation for the role you are applying to?", "textarea") == "₹6 LPA (negotiable)"
+    assert ask(engine, "Expected CTC (in numbers)", "text") == "600000"
+    assert ask(engine, "Expected salary", "number") == "600000"
+    assert ask(engine, "Please detail the duration of your notice period?", "text") == "0"
+    reloc = "Are you willing to relocate at your own expense to the job location?"
+    assert ask(engine, reloc) == "Yes"                                     # the job is in Bangalore
+    engine.job = engine.job.__class__(**{**engine.job.__dict__, "location": "Hyderabad, Telangana, India"})
+    engine.ident.city = "Hyderabad"
+    assert ask(engine, reloc)[0] == "Not applicable"                       # you already live there
+    assert ask(engine, reloc, "text").startswith("Not needed")
+
+
+def test_previous_companies_list_is_left_unticked(engine):
+    f = Field(key="k", label="Please select if you have worked previously for any of the following companies (multi select):",
+              kind="checkbox_group", required=False, options=["Ernest & Young (EY)", "Cognizant", "Oracle"])
+    assert engine.answer(f).value == "SKIP"

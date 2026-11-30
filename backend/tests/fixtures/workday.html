@@ -1,0 +1,101 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Workday-style application (test page)</title>
+<style>
+  body { font: 14px sans-serif; width: 900px; }
+  [role=listbox] { position: absolute; background: #fff; border: 1px solid #999; list-style: none; margin: 0; padding: 0; width: 300px; }
+  [role=option] { padding: 4px; cursor: pointer; }
+  button, input, textarea { display: block; margin: 4px 0; }
+</style></head>
+<body>
+<!-- Mimics Workday's "My Experience" and "Application Questions" steps: sections with Add buttons that create
+     numbered blocks, dropdowns that are <button aria-haspopup=listbox>, Month/Year spinbuttons, and a search box
+     that only searches on Enter. Nothing here submits. -->
+<div data-automation-id="applyFlowPage">
+  <h3>Work Experience</h3><div id="work"></div><button type="button" data-automation-id="add-work">Add</button>
+  <h3>Education</h3><div id="edu"></div><button type="button" data-automation-id="add-edu">Add</button>
+  <h3>Languages</h3><div id="lang"></div><button type="button" data-automation-id="add-lang">Add</button>
+  <h3>Skills</h3>
+  <p>Enter a skill below and press Enter to see available options. Options load only after you press Enter.</p>
+  <div data-automation-id="formField-skills"><div id="chips"></div>
+    <div><input id="skills" placeholder="Search" data-automation-id="searchBox" aria-label="Search"></div></div>
+  <h3>Application Questions</h3>
+  <div data-automation-id="formField-q18"><label for="q18">Are you at least 18 years old?<abbr>*</abbr></label>
+    <button type="button" id="q18" aria-haspopup="listbox" data-options="Yes|No">Select One</button></div>
+  <div data-automation-id="formField-qexp"><label for="qexp">All sites must observe U.S. export control rules for persons from Cuba, Iran, North Korea, and Syria. Are you a citizen of, or do you hold dual citizenship with any of these countries?<abbr>*</abbr></label>
+    <button type="button" id="qexp" aria-haspopup="listbox" data-options="Yes|No">Select One</button></div>
+  <div data-automation-id="formField-qboard"><label for="qboard">Are you currently serving on the board of directors of any for-profit company?<abbr>*</abbr></label>
+    <button type="button" id="qboard" aria-haspopup="listbox" data-options="Yes|No">Select One</button></div>
+  <button type="button" data-automation-id="bottom-navigation-next-button" id="next" onclick="window.nextClicked = true">Save and Continue</button>
+</div>
+<script>
+window.nextClicked = false;
+let n = { work: 0, edu: 0, lang: 0 };
+const SKILLS = ["Python", "Java", "SQL", "Machine Learning", "Deep Learning", "React", "FastAPI", "PyTorch"];
+function dateField(id, label, parts) {
+  return `<div data-automation-id="formField-${id}"><label>${label}</label><div data-automation-id="dateInputWrapper">` +
+    parts.map((p) => `<input role="spinbutton" aria-label="${p}" data-automation-id="dateSection${p}-input" id="${id}-${p}">`).join("") + `</div></div>`;
+}
+function drop(id, label, opts) {
+  return `<div data-automation-id="formField-${id}"><label for="${id}">${label}</label>` +
+    `<button type="button" id="${id}" aria-haspopup="listbox" data-options="${opts}">Select One</button></div>`;
+}
+const blocks = {
+  work: (i) => `<div role="group" aria-labelledby="h-work-${i}"><h4 id="h-work-${i}">Work Experience ${i}</h4>` +
+    `<label for="jt-${i}">Job Title<abbr>*</abbr></label><input id="jt-${i}">` +
+    `<label for="co-${i}">Company<abbr>*</abbr></label><input id="co-${i}">` +
+    `<label for="loc-${i}">Location</label><input id="loc-${i}">` +
+    `<input type="checkbox" id="cur-${i}"><label for="cur-${i}">I currently work here</label>` +
+    dateField(`from-w${i}`, "From<abbr>*</abbr>", ["Month", "Year"]) + dateField(`to-w${i}`, "To", ["Month", "Year"]) +
+    `<label for="rd-${i}">Role Description</label><textarea id="rd-${i}"></textarea></div>`,
+  edu: (i) => `<div role="group" aria-labelledby="h-edu-${i}"><h4 id="h-edu-${i}">Education ${i}</h4>` +
+    `<label for="sc-${i}">School or University<abbr>*</abbr></label><input id="sc-${i}">` +
+    drop(`deg-${i}`, "Degree<abbr>*</abbr>", "High School|Bachelor of Technology|Master's Degree") +
+    `<label for="gpa-${i}">Overall Result (GPA)</label><input id="gpa-${i}">` +
+    dateField(`from-e${i}`, "From", ["Year"]) + dateField(`to-e${i}`, "To (Actual or Expected)", ["Year"]) + `</div>`,
+  lang: (i) => `<div role="group" aria-labelledby="h-lang-${i}"><h4 id="h-lang-${i}">Language ${i}</h4>` +
+    drop(`ln-${i}`, "Language<abbr>*</abbr>", "English|Hindi|Telugu|Japanese") +
+    `<input type="checkbox" id="fl-${i}"><label for="fl-${i}">I am fluent in this language</label>` +
+    drop(`rd-l${i}`, "Reading", "1 - Beginner|2 - Intermediate|3 - Advanced|4 - Fluent|5 - Native") + `</div>`,
+};
+for (const k of Object.keys(blocks)) {
+  document.querySelector(`[data-automation-id="add-${k}"]`).addEventListener("click", (e) => {
+    n[k]++;
+    document.getElementById(k).insertAdjacentHTML("beforeend", blocks[k](n[k]));
+    e.target.textContent = "Add Another";
+  });
+}
+function openList(anchor, items, onPick) {
+  document.querySelectorAll("[role=listbox]").forEach((l) => l.remove());
+  const r = anchor.getBoundingClientRect();
+  const ul = document.createElement("ul");
+  ul.setAttribute("role", "listbox");
+  ul.style.left = `${r.left + window.scrollX}px`; ul.style.top = `${r.bottom + window.scrollY + 2}px`;
+  for (const t of items) {
+    const li = document.createElement("li");
+    li.setAttribute("role", "option"); li.innerHTML = `<div>${t}</div>`;
+    li.addEventListener("click", () => { onPick(t); ul.remove(); anchor.setAttribute("aria-expanded", "false"); });
+    ul.appendChild(li);
+  }
+  document.body.appendChild(ul);
+  anchor.setAttribute("aria-expanded", "true");
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("button[aria-haspopup=listbox]");
+  if (!b) return;
+  if (b.getAttribute("aria-expanded") === "true") { document.querySelectorAll("[role=listbox]").forEach((l) => l.remove()); b.setAttribute("aria-expanded", "false"); return; }
+  openList(b, ["Select One", ...b.dataset.options.split("|")], (t) => { b.textContent = t; });
+});
+// Workday's search box: "No Items." until you press Enter; results arrive a moment later
+const skills = document.getElementById("skills");
+const pickSkill = (t) => { document.getElementById("chips").insertAdjacentHTML("beforeend", `<span class="chip">${t}</span>`); skills.value = ""; };
+skills.addEventListener("focus", () => openList(skills, ["No Items."], () => {}));
+skills.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter") return;
+  const q = skills.value.toLowerCase();
+  setTimeout(() => {
+    const hits = SKILLS.filter((s) => s.toLowerCase().includes(q));
+    openList(skills, hits.length ? hits : ["No Items."], hits.length ? pickSkill : () => {});
+  }, 1500);
+});
+</script>
+</body></html>

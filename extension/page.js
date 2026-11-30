@@ -1,6 +1,8 @@
 // Runs inside the job page (only when you click "Fill this page" in the extension popup).
 // Reads the form, fills fields you're given answers for, and highlights the ones that need you.
-// Deliberately has no code that submits a form, clicks a submit/next button or presses Enter.
+// Deliberately has no code that submits a form or clicks a submit/next button. The only buttons it presses are
+// dropdowns and Workday's "Add" / "Add Another" (to make room for your jobs, degree and languages); the only Enter
+// it sends is a synthetic one in a Workday search box, which runs that box's search and can't submit anything.
 (() => {
   if (window.__jobAppFill) return;
 
@@ -11,6 +13,17 @@
     return r.width > 0 && r.height > 0 && s.visibility !== "hidden" && s.display !== "none";
   };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const WORKDAY = /myworkdayjobs|workday/i.test(location.hostname);
+  // Workday's dropdowns are buttons ("Select One") that open a list
+  const DROP_BUTTONS = 'button[aria-haspopup="listbox"]';
+  const isDropButton = (el) => el.tagName === "BUTTON" && el.getAttribute("aria-haspopup") === "listbox";
+  const buttonChoice = (el) => { const t = txt(el); return /^(select one|select|choose)$/i.test(t) ? "" : t; };
+  // Workday dates: separate Month / Day / Year boxes under one "From" / "To" label
+  const datePart = (el) => {
+    const a = `${el.getAttribute("aria-label") || ""} ${el.getAttribute("data-automation-id") || ""}`;
+    if (el.getAttribute("role") !== "spinbutton" && !/dateSection/i.test(a)) return "";
+    return /month/i.test(a) ? "Month" : /year/i.test(a) ? "Year" : /day/i.test(a) ? "Day" : "";
+  };
 
   // Many sites (SmartRecruiters, Workday…) build forms from web components whose inputs live inside shadow DOM,
   // where plain querySelectorAll can't see. These helpers look inside open shadow roots too.
@@ -34,7 +47,7 @@
 
   function pickRoot() {
     // An open dialog (e.g. LinkedIn Easy Apply) wins; otherwise the form with the most fields.
-    const count = (r) => deepAll(r, "input,textarea,select").length;
+    const count = (r) => deepAll(r, `input,textarea,select,${DROP_BUTTONS}`).length;
     const dialogs = deepAll(document, '[role="dialog"], dialog[open]').filter((d) => visible(d) && count(d));
     if (dialogs.length) return dialogs[dialogs.length - 1];
     const forms = deepAll(document, "form").sort((a, b) => count(b) - count(a));
@@ -55,6 +68,11 @@
   // the same labels (Year Of Passing, Percentage) can be told apart. Only used to recognise the block, never filled.
   function sectionOf(el) {
     const controls = "input, select, textarea";
+    // Workday: each added block is a group labelled by its numbered heading ("Work Experience 2")
+    for (let g = el.closest('[role="group"][aria-labelledby]'); g; g = g.parentElement?.closest('[role="group"][aria-labelledby]')) {
+      const t = g.getAttribute("aria-labelledby").split(/\s+/).map((i) => txt(document.getElementById(i))).join(" ").trim();
+      if (t && t.length <= 60 && /\d$/.test(t)) return t;
+    }
     let node = el;
     for (let depth = 0; node && depth < 10; depth++) {
       let sib = node.previousElementSibling;
@@ -72,6 +90,12 @@
   }
 
   function labelFor(el) {
+    const part = datePart(el);
+    if (part) {  // "From Month", "To (Actual or Expected) Year"
+      const box = el.closest('[data-automation-id^="formField"], fieldset, [role="group"]');
+      const l = box && [...box.querySelectorAll("label, legend")].find((x) => !x.contains(el) && txt(x));
+      if (l) return `${txt(l).replace(/[*✱]\s*$/, "").trim()} ${part}`;
+    }
     if (el.id) {
       const l = scope(el).querySelector(`label[for="${CSS.escape(el.id)}"]`) ||
         document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
@@ -103,6 +127,24 @@
     const l = labelFor(el);
     const ph = `${el.placeholder || ""}|${el.getAttribute("aria-label") || ""}|${el.name || ""}`.toLowerCase();
     return !!l && !ph.split("|").includes(l.toLowerCase()) && !/^search\b/i.test(l);
+  }
+
+  // A search box with no label of its own ("Search") under a heading like "Skills" (Workday): the heading is its
+  // question. Only short headings that name a pickable list count, so a dropdown's own filter box stays skipped.
+  const HEADED = /skill|field of study|major|discipline|degree|school|universit|language|certif/i;
+  function headingLabel(el) {
+    let node = el;
+    for (let depth = 0; node && depth < 8; depth++) {
+      for (let sib = node.previousElementSibling, n = 0; sib && n < 4; n++, sib = sib.previousElementSibling) {
+        if (sib.querySelector("input, select, textarea, button")) continue;
+        const h = sib.matches('h1, h2, h3, h4, h5, h6, [role="heading"], label, legend') ? sib
+          : sib.querySelector('h1, h2, h3, h4, h5, h6, [role="heading"], label, legend');
+        const t = h ? txt(h) : "";
+        if (t && t.length <= 60) return HEADED.test(t) ? t : "";
+      }
+      node = node.parentElement || node.getRootNode()?.host || null;
+    }
+    return "";
   }
 
   function groupLabel(el) {
@@ -163,7 +205,8 @@
         '[class*="select-menu" i], [class*="menu-list" i], [class*="multiselect__content" i], [class*="search-box" i], ' +
         '[class*="searchbox" i], [class*="select-search" i]');
       if (inPopup && el.getAttribute("role") !== "combobox") continue;
-      if (searchy && !ownLabel(el)) continue;
+      const headed = searchy && !ownLabel(el) ? headingLabel(el) : "";
+      if (searchy && !ownLabel(el) && !headed) continue;
       if (hosts(el).some((h) => /apply-with-resume|autofill/i.test(h.getAttribute("data-test") || ""))) continue;
       if (el.id && (el.id.startsWith("iti-") || el.id.startsWith("g-recaptcha"))) continue;
       if (el.name && /recaptcha|captcha|csrf|token/i.test(el.name)) continue;
@@ -175,7 +218,7 @@
         (groups[gk] = groups[gk] || []).push(el);
         continue;
       }
-      let label = labelFor(el);
+      let label = headed || labelFor(el);
       if (type === "file" && /choose a file|drop/i.test(label)) {
         label = /cover/i.test(hosts(el).map((h) => h.getAttribute("data-test") || "").join(" ")) ? "Cover letter" : "Resume";
       }
@@ -197,6 +240,16 @@
         filled: type === "file" ? !!el.files?.length
           : el.tagName === "SELECT" ? el.selectedIndex > 0
           : !!(el.value && el.value.trim()),
+      });
+    }
+    for (const el of deepAll(root, DROP_BUTTONS)) {
+      if (!visible(el) || el.closest('[role="listbox"], [role="menu"]')) continue;
+      const label = labelFor(el).replace(/\s*(select one|required|\*)+\s*$/gi, "").trim();
+      if (!label) continue;
+      const current = buttonChoice(el);
+      out.push({
+        key: mark(el), label, name: null, id: el.id || null, kind: "combobox", required: isRequired(el, labelFor(el)),
+        options: [], maxlength: null, section: sectionOf(el), current: current.slice(0, 200), filled: !!current,
       });
     }
     for (const els of Object.values(groups)) {
@@ -227,6 +280,8 @@
 
   const norm = (s) => (s || "").toLowerCase().replace(/[^a-z0-9+]+/g, " ").trim();
 
+  // what a list shows when it has nothing to pick yet ("No Items." until you search)
+  const EMPTY_LIST = /^(no items|no results|no options|no matches|nothing found|no data)\b/i;
   // dropdown entries on sites that don't mark them role="option" (react-select, plain autocomplete lists)
   const LOOSE_OPTIONS = '[id*="-option-"], [class*="__option"], [role="listbox"] li, ' +
     'ul[class*="suggest" i] li, ul[class*="autocomplete" i] li, ul[class*="results" i] li';
@@ -235,7 +290,7 @@
   // page must never be picked from (that is how a location got an option from the role list).
   function optionsFor(el) {
     let opts = [...new Set([...deepAll(document, '[role="option"]'), ...deepAll(document, LOOSE_OPTIONS)])]
-      .filter((o) => visible(o) && txt(o) && o.getAttribute("aria-disabled") !== "true");
+      .filter((o) => visible(o) && txt(o) && o.getAttribute("aria-disabled") !== "true" && !EMPTY_LIST.test(txt(o)));
     opts = opts.filter((o) => !opts.some((p) => p !== o && o.contains(p)));  // the entries, not a group around them
     if (!opts.length) return [];
     // 1. the list the field says it controls
@@ -284,6 +339,7 @@
   function openList(el) {
     el.focus();
     el.click();
+    if (isDropButton(el)) return;  // a button list opens on click; a mouse-down after it would close it again
     // once, on the box itself: it bubbles to the control (a second one on the control would close the list again)
     el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, composed: true, button: 0 }));
   }
@@ -291,10 +347,25 @@
     el.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", keyCode: 40, bubbles: true, composed: true }));
   }
 
+  // Workday search boxes (Field of Study, Skills) only search when you press Enter in them. A synthetic key press
+  // runs the box's own search; it can't submit the form.
+  function searchNow(el) {
+    if (!WORKDAY || el.tagName !== "INPUT") return;
+    for (const type of ["keydown", "keyup"]) {
+      el.dispatchEvent(new KeyboardEvent(type, { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, composed: true }));
+    }
+  }
+
   async function fillCombobox(el, v) {
+    const canType = el.tagName === "INPUT";
+    if (v.multi && canType && WORKDAY) {  // a Workday search box (Skills): search each one with Enter, pick it
+      el.focus(); el.click();
+      const got = await pickMore(el, (v.want || []).map(norm).filter(Boolean), []);
+      return got || null;
+    }
     openList(el);
-    if (v.type) setNative(el, v.type, false);
-    let typed = v.type ? norm(v.type) : "";
+    if (v.type && canType) { setNative(el, v.type, false); searchNow(el); }
+    let typed = v.type && canType ? norm(v.type) : "";
     const wants = (v.want || []).map(norm).filter(Boolean);
     for (let i = 0; i < 16; i++) {
       await sleep(250);
@@ -304,10 +375,11 @@
       if (!opts.length) {
         if (!typed && i === 1) nudgeList(el);  // a list that opens on the down-arrow key
         // some dropdowns (SmartRecruiters, Workday) only list options once you type: type the first wanted answer
-        if (!typed && i >= 3 && wants.length) {
+        if (!typed && i >= 3 && wants.length && canType) {
           const first = String(v.want[0]).split(/[ (/,]/)[0];
           typed = norm(first);
           setNative(el, first, false);
+          searchNow(el);
         }
         continue;
       }
@@ -321,8 +393,14 @@
       break;
     }
     if (typed) setNative(el, "", false);  // don't leave a half-typed search behind
-    el.blur();  // close a list with no usable answer, so it can't cover the next question
+    closeList(el);  // close a list with no usable answer, so it can't cover the next question
     return null;
+  }
+
+  function closeList(el) {
+    if (isDropButton(el) && el.getAttribute("aria-expanded") === "true") el.click();
+    el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true, composed: true }));
+    el.blur();
   }
 
   // What a dropdown actually offers, so the app can choose among the real options (a second look).
@@ -332,9 +410,9 @@
     for (let i = 0; i < 6 && !texts.length; i++) {
       await sleep(250);
       if (i === 1 && !optionsFor(el).length) nudgeList(el);
-      texts = [...new Set(optionsFor(el).map((o) => txt(o)).filter((t) => t && t.length <= 150))].slice(0, 60);
+      texts = [...new Set(optionsFor(el).map((o) => txt(o)).filter((t) => t && t.length <= 150 && !/^select one$/i.test(t)))].slice(0, 60);
     }
-    el.blur();
+    closeList(el);
     return texts;
   }
 
@@ -353,7 +431,8 @@
         // search-as-you-type pickers ("Search and add your skills"): type this one and wait for its suggestions
         el.focus();
         setNative(el, w, false);
-        for (let i = 0; i < 8 && !pick; i++) {
+        searchNow(el);
+        for (let i = 0; i < (WORKDAY ? 20 : 8) && !pick; i++) {  // Workday's search answers in a second or two
           await sleep(250);
           pick = bestOption(optionsFor(el).filter(fresh), [w]);
         }
@@ -477,6 +556,8 @@
         value = group.filter((g) => g.checked).map(optionLabel).join("; ");
       } else if (el.tagName === "SELECT") {
         value = el.selectedIndex > 0 ? el.options[el.selectedIndex].text.trim() : "";
+      } else if (isDropButton(el)) {
+        value = buttonChoice(el);
       } else if (el.type !== "file") {
         value = (el.value || "").trim() || (isCombo(el) ? shownChoice(el) : "");
       }
@@ -484,5 +565,39 @@
     }).filter(Boolean);
   }
 
-  window.__jobAppFill = { scan, fill, readValues, pageText: () => (document.body?.innerText || "").slice(0, 20000) };
+  // Workday: press a section's "Add" / "Add Another" until it has one block per job / degree / language you have
+  // (counts from your profile). Only on Workday, only those buttons, never past what's already there.
+  function addButtonFor(name) {
+    const head = new RegExp(`^${name}s?$`, "i");
+    let inSection = false;
+    for (const el of deepAll(document, 'h2, h3, h4, h5, [role="heading"], button')) {
+      if (el.tagName !== "BUTTON") {
+        const t = txt(el);
+        if (head.test(t)) inSection = true;
+        else if (!/\d+$/.test(t)) inSection = false;  // a numbered block heading stays in its section
+        continue;
+      }
+      if (inSection && visible(el) && /^add( another)?$/i.test(txt(el))) return el;
+    }
+    return null;
+  }
+  async function addBlocks(counts) {
+    if (!WORKDAY) return 0;
+    let added = 0;
+    for (const [name, want] of Object.entries(counts || {})) {
+      const numbered = new RegExp(`^${name}s?\\s*(\\d+)$`, "i");
+      for (let round = 0; round < Math.min(want || 0, 6); round++) {
+        const have = deepAll(document, 'h2, h3, h4, h5, h6, [role="heading"]').filter((h) => numbered.test(txt(h))).length;
+        if (have >= want) break;
+        const btn = addButtonFor(name);
+        if (!btn) break;
+        btn.click();
+        added++;
+        await sleep(900);
+      }
+    }
+    return added;
+  }
+
+  window.__jobAppFill = { scan, fill, readValues, addBlocks, pageText: () => (document.body?.innerText || "").slice(0, 20000) };
 })();

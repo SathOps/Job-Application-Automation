@@ -66,7 +66,7 @@ def test_answers_for_a_known_job(client):
     assert r["application_id"] == app_id and r["job"]["company"] == "Acme"
     got = {a["key"]: a for a in r["answers"]}
     assert got["0|a"]["value"] == "Test" and got["0|b"]["value"] == "test@example.com"
-    assert got["0|c"]["value"] == "Yes" and got["0|f"]["value"] == "Company Website"
+    assert got["0|c"]["value"] == "Yes" and got["0|f"]["value"] == "Other"
     assert got["0|d"] == {"key": "0|d", "kind": "file", "resume": "ai-ml-engineer.pdf", "source": "resume"}
     assert [u["label"] for u in r["unresolved"]] == ["Codeforces rating"]
     with client.app_state.session_factory() as s:  # recorded so you can answer it once on the Questions page
@@ -153,11 +153,15 @@ def test_page_script_never_submits():
 
     src = (EXT / "page.js").read_text()
     code = re.sub(r"//.*", "", src)  # ignore comments
-    assert ".submit(" not in code and "requestSubmit" not in code and "Enter" not in code
-    # keydown is only allowed for navigation (ArrowDown), never Enter
-    assert set(re.findall(r'key:\s*"([^"]+)"', code)) <= {"ArrowDown"}
-    # the only things it ever clicks: the field itself (checkbox/combobox), a radio/checkbox option, a dropdown option
-    assert set(re.findall(r"(\w+)\.click\(\)", code)) <= {"el", "opt", "pick"}
+    assert ".submit(" not in code and "requestSubmit" not in code
+    # keys: ArrowDown / Escape to open and close lists; Enter only as Workday's search-box key, in searchNow()
+    assert set(re.findall(r'key:\s*"([^"]+)"', code)) <= {"ArrowDown", "Escape", "Enter"}
+    search_now = code[code.index("function searchNow"):code.index("async function fillCombobox")]
+    assert "if (!WORKDAY" in search_now and code.count('"Enter"') == search_now.count('"Enter"')
+    # the only things it ever clicks: the field itself (checkbox/combobox), a radio/checkbox option, a dropdown option,
+    # and Workday's "Add" / "Add Another" section buttons (btn), found only by that exact text
+    assert set(re.findall(r"(\w+)\.click\(\)", code)) <= {"el", "opt", "pick", "btn"}
+    assert "/^add( another)?$/i.test(txt(el))" in code and code.count("btn.click()") == 1
     assert "pick = opts" in code and 'deepAll(document, \'[role="option"]\')' in code
 
 
@@ -181,7 +185,7 @@ def test_extension_fills_a_form_end_to_end(client, browser):
     assert page.input_value("#first_name") == "Test" and page.input_value("#last_name") == "Person"
     assert page.input_value("#email") == "already@site.com"            # kept what the site pre-filled
     assert page.is_checked("input[name=auth][value=y]") and page.is_checked("input[name=visa][value=n]")
-    assert page.evaluate("document.getElementById('hear').selectedOptions[0].text") == "Company Website"
+    assert page.evaluate("document.getElementById('hear').selectedOptions[0].text") == "Other"
     assert page.evaluate("document.getElementById('resume').files[0].name") == "ai-ml-engineer.pdf"
     assert page.is_checked("#privacy") and not page.is_checked("#news")
     assert "Thank you" not in page.inner_text("body")                  # never submitted
