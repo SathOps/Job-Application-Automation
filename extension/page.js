@@ -219,8 +219,12 @@
         continue;
       }
       let label = headed || labelFor(el);
-      if (type === "file" && /choose a file|drop/i.test(label)) {
-        label = /cover/i.test(hosts(el).map((h) => h.getAttribute("data-test") || "").join(" ")) ? "Cover letter" : "Resume";
+      if (type === "file") {
+        // Greenhouse's newer form labels both upload boxes "Attach": the box's id / name / own heading says which
+        const which = `${el.id} ${el.name} ${el.getAttribute("aria-label") || ""} ${el.getAttribute("aria-labelledby") || ""} ` +
+          hosts(el).map((h) => h.getAttribute("data-test") || "").join(" ");
+        if (/cover/i.test(which) || /cover/i.test(label)) label = "Cover letter";
+        else if (/choose a file|drop|^attach|upload|^$/i.test(label)) label = "Resume";
       }
       // typeahead boxes (Wellfound's location, city / school pickers) are dropdowns too: type, then pick a suggestion
       const combo = searchy || el.getAttribute("role") === "combobox" || hostAttr(el, "ariarole") === "combobox" ||

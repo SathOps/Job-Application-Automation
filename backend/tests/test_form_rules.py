@@ -474,3 +474,15 @@ def test_previous_companies_list_is_left_unticked(engine):
     f = Field(key="k", label="Please select if you have worked previously for any of the following companies (multi select):",
               kind="checkbox_group", required=False, options=["Ernest & Young (EY)", "Cognizant", "Oracle"])
     assert engine.answer(f).value == "SKIP"
+
+
+def test_contact_and_standing_answers_ignore_saved_answers(engine, session):
+    """A "Phone" once got saved with the WhatsApp-consent text next to it; salary / relocation / work authorization
+    depend on the job. None of these ever come from a saved answer."""
+    for label, bad in [("Phone", "Yes - I consent to receiving WhatsApp messages"), ("Expected CTC(INR):", "300000"),
+                       ("Are you legally authorized to work in the country where this role is located?", "Maybe")]:
+        tracker.answer_question(session, tracker.record_question(session, label), bad)
+    session.commit()
+    assert ask(engine, "Phone", "text") != "Yes - I consent to receiving WhatsApp messages"
+    assert ask(engine, "Expected CTC(INR):", "text") != "300000"
+    assert ask(engine, "Are you legally authorized to work in the country where this role is located?") == "Yes"

@@ -60,10 +60,25 @@ COMPANY_SPECIFIC = re.compile(r"this company|our company|about us\b|join us|work
                               r"excites you|drawn to|cover letter|our (mission|product|team)", re.I)
 
 
+# Your contact details: always from your profile, never a saved answer (a "Phone" once got saved with the WhatsApp
+# consent text next to it, 2026-11-30)
+CONTACT = re.compile(r"^\W*((mobile|cell|contact|whatsapp)\s*)?(phone|mobile)(\s*(number|no\.?))?\W*$|"
+                     r"^\W*(e-?mail|email address)\W*$", re.I)
+
+
+# Your standing answers that depend on the job (its country, its city) or that you set once for every job: salary
+# expectation, notice period, relocation, work authorization. Always from the rules, never one saved answer.
+STANDING = re.compile(r"expected (annual |yearly )?(ctc|salary|compensation|pay|package)|salary expectation|"
+                      r"(desired|expected) (salary|pay|compensation)|compensation expectation|notice period|relocat|"
+                      r"authori[sz]ed to work|work authori[sz]ation|right to work|eligible to work|legally (allowed|permitted)",
+                      re.I)
+
+
 def never_banked(label: str) -> bool:
     """Per-company essays, per-country visa questions and "how did you hear": never answered from (or saved to)
     the answer bank, since one saved answer would be wrong elsewhere or override your standing choice."""
-    return bool(COMPANY_SPECIFIC.search(label) or WORK_AUTH.search(label) or HEAR_ABOUT.search(label))
+    return bool(COMPANY_SPECIFIC.search(label) or WORK_AUTH.search(label) or HEAR_ABOUT.search(label)
+                or CONTACT.search(label) or STANDING.search(label))
 NO_AI_PLACE = re.compile(r"\b(location|city|town|address|pin ?code|zip|search)\b", re.I)
 QUESTIONISH = re.compile(r"\b(why|how|describe|tell|explain|what|share|walk us)\b|\?", re.I)
 # "GPA (out of 4.0)", "GPA on a 4-point scale", "GPA/4": US-style forms want your CGPA converted to a 4.0 scale
