@@ -53,7 +53,10 @@ WORK_AUTH = re.compile(r"sponsor|\bvisa\b", re.I)
 # "How did you hear about us?": always "Other" (your choice, 2026-11-30), never a saved answer
 HEAR_ABOUT = re.compile(r"how did you (first )?(hear|find|learn|come)|where did you (hear|find|see)|"
                         r"source of (application|referral)|^source$|referral source", re.I)
-HEAR_ANSWER = ["Other", "Others", "Other (please specify)", "Other:", "Other source"]
+HEAR_ANSWER = ["Other", "Others", "Other (please specify)", "Other:", "Other source",
+               # forms with no "Other" (Agoda, Samsung: the dropdown failed): the closest honest source
+               "Company Website", "Company careers page", "Careers Page", "Career Site", "Company Career Site",
+               "Website", "Job Board", "Online job board", "Internet"]
 # Written for one company ("What interests you about working for this company?"): never saved and reused elsewhere
 COMPANY_SPECIFIC = re.compile(r"this company|our company|about us\b|join us|work(ing)? (for|at|with) (us|this)|"
                               r"interests? you about|piques|your interest in|why (do you want|are you interested|would you like)|why .{0,40}\?\s*$|"
@@ -94,11 +97,25 @@ PREVIOUS_EDU = re.compile(r"previous education|other education|additional educat
                           r"(education|details)|secondary education|education [2-9]", re.I)
 # Numbered blocks you add one at a time (Workday "Work Experience 1", "Education 1", "Language 1"): the Nth job,
 # your degree (then 12th, 10th), the Nth language you speak. Told apart by their heading, since the labels repeat.
-BLOCK = re.compile(r"^(work experience|experience|employment(?: history)?|work history|education|languages?)\s*(\d+)$",
+BLOCK = re.compile(r"^(work experience|experience|employment(?: history)?|work history|education|languages?|websites?)\s*(\d+)$",
                    re.I)
 DATE_PART = re.compile(r"^(from|start(?: date)?|to|end(?: date)?)\b.*?\b(month|year)$", re.I)
+# one box for the whole date: "From (MM/YYYY)", "To", "Start date"
+DATE_WHOLE = re.compile(r"^(from|start(?: date)?|to|end(?: date)?)\b[^()]*(?:\([^)]*\)\s*)*$", re.I)
+DATE_FMT = re.compile(r"\(((?:mm|dd|yyyy|yy)(?:[/.\-](?:mm|dd|yyyy|yy))*)\)\s*$", re.I)
 SANCTIONED = re.compile(r"(cuba|iran|north korea|syria).{0,250}(citizen|national|passport)|"
                         r"(citizen|national|passport).{0,150}(cuba|iran|north korea|syria)", re.I)
+# "When are you available?" in any wording: immediately (your standing answer, 2026-12-05)
+AVAILABILITY = re.compile(r"when (are|would|will|could) you (be )?(available|able to (start|join))|when can you (start|join)|"
+                          r"earliest (possible )?(start|joining|date|you can)|how soon|date available|available (from|date)|"
+                          r"(joining|start(ing)?) (date|availability)|date of joining|availability( to (join|start))?|"
+                          r"when (do|could) you (want to )?(start|join)|available to (start|join)( from| on| by)?\s*\??$", re.I)
+YES_NO_START = re.compile(r"^\s*(are|can|will|would|could|do|is) (you|it)\b", re.I)
+# being considered for other / future roles (yes) vs marketing messages (no)
+FUTURE_ROLES = re.compile(r"future (recruit\w*|job |hiring )?(opportunit|openings?|roles?|positions?|recruit|processes)|"
+                          r"consider(ed)? (me )?for (other|future)|talent (community|pool|network)|"
+                          r"keep my (profile|resume|cv|application|details) on file|other (job )?openings", re.I)
+MARKETING = re.compile(r"newsletter|marketing|promotion|text messages?|\bsms\b|whatsapp|product (news|updates)", re.I)
 # the job title / company boxes that sit next to such a checkbox: left empty
 CURRENT_JOB = re.compile(r"^(current |your )?(job )?(title|role|position|designation)$|"
                          r"^(current |your )?(company|employer|organi[sz]ation)( name)?$", re.I)
@@ -222,7 +239,8 @@ class AnswerEngine:
             b = BLOCK.match(sec)
             if b:
                 word = b.group(1).lower()
-                kind = "edu" if word == "education" else "lang" if word.startswith("language") else "work"
+                kind = "edu" if word == "education" else "lang" if word.startswith("language") else \
+                    "web" if word.startswith("website") else "work"
                 self.blocks[sec] = (kind, int(b.group(2)))
                 if kind == "edu" and int(b.group(2)) >= 2:  # Education 2, 3: your 12th, then 10th
                     self.section_level.setdefault(sec, "12" if int(b.group(2)) == 2 else "10")
@@ -331,11 +349,22 @@ class AnswerEngine:
         L = label.lower().strip(" *:")
         P = lambda v, note=None: Answer(v, "profile", note)  # noqa: E731
         date = DATE_PART.match(L)
+        part_of = (lambda m: m.group(2)) if date else (lambda m: (DATE_FMT.search(L) or [None, None])[1])
+        if not date and f.kind in ("text", "date") and (whole := DATE_WHOLE.match(L)):
+            date = whole  # from / to; the whole date in one box, in the format the box shows (MM/YYYY by default)
 
-        def when(ym: Any, part: str) -> Answer | None:
+        def when(ym: Any, part: str | None) -> Answer | None:
             y, _, m = str(ym or "").partition("-")
             if not y:
                 return None
+            if part is None or part.lower() not in ("month", "year"):  # the whole date in one box
+                mm = f"{int(m):02d}" if m.isdigit() else "01"
+                fmt = (part or "mm/yyyy").lower()
+                if f.kind == "date":
+                    return P(f"{y}-{mm}-01")
+                if fmt.startswith("yyyy") and "mm" not in fmt:
+                    return P(y)
+                return P(fmt.replace("yyyy", y).replace("mm", mm).replace("dd", "01"))
             if part == "year":
                 return P(y)
             return P(f"{int(m):02d}") if m.isdigit() and f.kind in ("text", "number") else \
@@ -352,7 +381,7 @@ class AnswerEngine:
                 start = date.group(1).startswith(("from", "start"))
                 if not start and e.get("end") is None:
                     return Answer("SKIP", "profile", "You still work here")
-                return when(e.get("start" if start else "end"), date.group(2))
+                return when(e.get("start" if start else "end"), part_of(date))
             if re.search(r"description|responsibilit|duties|summary|achievements", L):
                 return P("\n".join(f"- {b}" for b in e.get("bullets") or []))
             if re.search(r"^(job )?title$|^position|^role$|designation", L):
@@ -374,8 +403,9 @@ class AnswerEngine:
                 return P(["Bachelor of Technology", "B.Tech", "BTech", "Bachelor's Degree", "Bachelors",
                           "Bachelor of Engineering", "Bachelor's", "Bachelor"])
             if re.search(r"field of study|major|discipline|speciali[sz]ation|branch|stream", L):
-                want = ["Computer Science and Engineering", "Computer Science", "Computer Engineering", "Data Science"]
-                return P({"type": "Computer Science", "want": want}) if f.kind == "combobox" else \
+                # your pick on Workday (2026-12-05): Computer Engineering, then the closest other names
+                want = ["Computer Engineering", "Computer Science and Engineering", "Computer Science", "Data Science"]
+                return P({"type": "Computer", "want": want}) if f.kind == "combobox" else \
                     P(want if f.kind == "select" else "Computer Science and Engineering (Data Science)")
             if re.search(r"gpa|grade|result|cgpa|score", L):
                 cg = self.edu.get("cgpa")
@@ -384,8 +414,11 @@ class AnswerEngine:
                 return P(f"{float(cg) / float(self.edu.get('cgpa_scale') or 10) * 4:.2f}" if FOUR_SCALE.search(L)
                          else str(cg))
             if date:
-                return when(self.edu.get("start" if date.group(1).startswith(("from", "start")) else "end"), date.group(2))
+                return when(self.edu.get("start" if date.group(1).startswith(("from", "start")) else "end"), part_of(date))
             return None
+        if kind == "web":  # Workday's "Websites": your portfolio first, then GitHub, LinkedIn
+            links = [u for u in (self.ident.links.portfolio, self.ident.links.github, self.ident.links.linkedin) if u]
+            return P(links[n - 1]) if n <= len(links) and re.search(r"url|website|link|address", L) else None
         # languages you speak
         langs = self.raw.get("spoken_languages") or []
         if n > len(langs):
@@ -399,8 +432,11 @@ class AnswerEngine:
         if re.search(r"comprehension|reading|speaking|writing|overall|proficiency|level|fluency", L):
             top = ["Native", "Native or bilingual", "Fluent", "Advanced", "Expert", "Proficient"]
             wants = top if level == "native" else top[2:] if level == "fluent" else ["Intermediate", "Conversational"]
-            if lg.get("proficiency"):  # the level you chose for this language ("Advanced" for English)
-                wants = [str(lg["proficiency"]), *wants]
+            chosen = str(lg.get("proficiency") or "").strip()
+            if chosen.lower() in ("max", "highest", "top"):  # the highest level the list offers (English)
+                wants = ["Native or bilingual", "Native", "Expert", "Fluent", "Advanced", "Proficient"]
+            elif chosen:  # the level you chose for this language (Advanced for Hindi and Telugu)
+                wants = [chosen, *wants]
             return P(wants)
         return None
 
@@ -539,6 +575,26 @@ class AnswerEngine:
                 return o
         return None
 
+    def _all_skill_names(self) -> list[str]:
+        out: list[str] = []
+        def add(x: Any) -> None:
+            if isinstance(x, dict):
+                for k, v in x.items():
+                    if k not in ("never_claim", "soft"):
+                        add(v)
+            elif isinstance(x, list):
+                for v in x:
+                    add(v)
+            elif isinstance(x, str) and 1 < len(x) <= 40:
+                out.extend(p.strip() for p in re.split(r"[/(),]", x) if len(p.strip()) > 1)
+        add(self.raw.get("skills") or {})
+        return out
+
+    def _family_works_here(self) -> bool:
+        co = _norm_org(self.job.company or "")
+        return bool(co) and any(_norm_org(x) and (_norm_org(x) in co or co in _norm_org(x))
+                                for x in self.forms.get("family_employers") or [])
+
     def _past_orgs(self) -> list[str]:
         return [str(e.get("organization") or "") for e in (self.raw.get("experience") or []) if isinstance(e, dict)]
 
@@ -558,6 +614,21 @@ class AnswerEngine:
             mine = [o for o in f.options if any(_norm_org(o) and _norm_org(o) in _norm_org(org) or _norm_org(org) in _norm_org(o)
                                                  for org in self._past_orgs() if _norm_org(org))]
             return P(mine) if mine else Answer("SKIP", "profile", "None of these are past employers: left unticked")
+        # when you can start: immediately ("Are you available to start immediately?" stays a plain Yes)
+        # (not the start / end date of a degree or a past job: "Start date year", Greenhouse's start-year--0 boxes)
+        if AVAILABILITY.search(q) and not re.search(r"notice period|shift|weekend|travel|overtime|interview|hours|"
+                                                    r"\b(month|year|day)\W*$", q) \
+                and not (f.id and re.search(r"(start|end)[-_](date|year|month)|--\d+$|-\d+$", f.id)) \
+                and not (f.section or "").strip():
+            if YES_NO_START.search(q) and not re.search(r"^\s*(when|how|what)", q):
+                return self._yn(f, True, "Available immediately")
+            if f.kind == "date":
+                return P(date.today().isoformat(), "Available immediately")
+            if f.kind == "number" or re.search(r"\bin (days|weeks)\b|\(days\)|number of days", q):
+                return P("0", "Available immediately")
+            if f.kind in ("text", "textarea"):
+                return P("Immediately", "Available immediately")
+            return P(["Immediately", "Immediate", "Immediate joiner", "As soon as possible", "0"], "Available immediately")
         # recruitment agencies: you apply yourself, never through one
         if re.search(r"\bagency\b", q) and re.search(r"your (full )?name", q) and f.kind in ("text", "textarea"):
             return P(f"{i.full_name}; agency: N/A", "You're applying directly, not through an agency")
@@ -622,8 +693,53 @@ class AnswerEngine:
         if re.search(r"(are|were) you (a |an )?(current |former )?(government|public) official|employed by the u\.?s\.? "
                      r"federal government|government official in the last|political appointee", q):
             return self._yn(f, False)
+        # skills you've used ("Have you previously worked with Python?"): yes for anything in your profile's skills
+        if re.search(r"(have|did|do) you (ever |previously |already )?(worked|work|used|use|built|coded|programmed) "
+                     r"(with|on|using|in)\b|(have|do) you (any )?(prior |previous )?experience (with|in|using)", q) \
+                and f.kind not in ("text", "textarea"):
+            skills = self._all_skill_names()
+            if any(re.search(rf"(?<![a-z0-9]){re.escape(k.lower())}(?![a-z0-9+#])", q) for k in skills):
+                return self._yn(f, True, "It's in your skills")
+        # where you live, from your profile ("Are you located in US?" -> No when you live in India)
+        m = re.search(r"(are you|do you) (currently )?(located|based|living|live|residing|reside|staying) (in|within) "
+                      r"(the )?(?P<place>[a-z .,/&-]{2,40}?)\s*\??$", q)
+        if m and f.kind not in ("text", "textarea"):
+            place = m.group("place")
+            home = f"{i.city or ''} {i.state or ''} {i.country or ''}".lower()
+            here = any(w and w in place for w in home.split()) or ("india" in place and "india" in home)
+            if not here and any(re.search(r"relocat", o, re.I) for o in f.options):
+                return P(["No, but I am willing to relocate", "No, but willing to relocate", "Willing to relocate", "No"],
+                         "You don't live there, but you're open to relocating")
+            return self._yn(f, here, f"You live in {i.city}, {i.country}")
+        # --- you're a fresher (2026-12-05: "obviously i havent worked for any company yet")
+        family_here = self._family_works_here()
+        # your relatives work only at the companies listed in form_fields.family_employers (private profile)
+        if re.search(r"relative|family member|immediate family|spouse|related to|household", q) and \
+                re.search(r"employ|work(s|ing)?\b|staff|position at|job at", q) and \
+                not re.search(r"official|government|politic|public body|state-owned|conflicts? of interest", q):
+            if re.search(r"competitor|customer|supplier|vendor|business partner|client", q):
+                return self._yn(f, False, "Your family doesn't work at its competitors, customers or suppliers")
+            named = [x for x in self.forms.get("family_employers") or [] if _norm_org(x) and _norm_org(x) in _norm_org(q)]
+            about_here = family_here and re.search(r"this company|our company|\bus\b|\bhere\b|our (organi[sz]ation|firm)|"
+                                                   + re.escape(_norm_org(self.job.company or "x")), _norm_org(q))
+            if named or about_here:
+                return self._yn(f, True, "A family member works there (your profile: family_employers)")
+            return self._yn(f, False, "No relatives work there")
+        # government / public bodies: you've never worked for or served in one
+        if re.search(r"(employed|worked|served|serving|serve|held|hold|position|appointed) .{0,80}(government|public "
+                     r"(body|institution|sector|office|agency|entity)|regulatory|state-owned|state or local|federal)", q):
+            return self._yn(f, False, "You've never worked for or served in a government or public body")
+        # conflicts of interest: outside work, financial interests, business ties (none, unless your family works there)
+        if re.search(r"conflicts? of interest|engaging in any of the above|outside (employment|business|work)|"
+                     r"financial interest|business (relationship|interest)s? with|ownership interest|"
+                     r"(own|hold) (any )?(shares|stock|equity) in", q) and f.kind not in ("text", "textarea"):
+            if family_here and re.search(r"family|relative|personal relationship", q):
+                return None  # your family works at this company: you answer this one
+            return self._yn(f, False, "No conflicts of interest")
         # employee / former employee of this company or its group
-        if re.search(r"(currently|presently) (an? )?employ(ee|ed)|are you a current .{0,40}employee|employee of (a|an|any) |"
+        if not re.search(r"\bworked (with|on|using|in)\b|\bused\b|experience (with|in)", q) and \
+                re.search(r"(are you|is she|is he) (an? )?(existing|current|former|ex-?|past) .{0,40}(employee|staff|"
+                          r"worker|intern|contractor)|(currently|presently) (an? )?employ(ee|ed)|are you a current .{0,40}employee|employee of (a|an|any) |"
                      r"(have you|ever) (ever )?worked (at|for) .{0,40}(past|before|previously)|worked at .{0,40} in the past|"
                      r"(have you|were you) (ever )?(been )?(employed|engaged|associated) (by|with|at)|"
                      r"(currently|formerly|previously) (or (formerly|previously) )?(have been |been )?(associated|employed|worked)|"
@@ -758,6 +874,8 @@ class AnswerEngine:
                 return P(needs, self._auth_note(L, needs))
             if re.search(r"(are you|i am) (legally )?(authori[sz]ed|eligible|permitted) to work", L):
                 return P(bool(self._authorized(L)))
+            if FUTURE_ROLES.search(L) and not MARKETING.search(L):
+                return P(True, "Consider you for future roles (your choice)")
             if re.search(r"future|newsletter|marketing|talent (community|pool)|text message|sms|whatsapp updates", L):
                 return P(False, "Optional marketing opt-in: left unticked")
             if re.search(r"agree|consent|acknowledge|privacy|terms|policy|certify|confirm|accurate|gdpr|authori[sz]e", L):
@@ -780,6 +898,16 @@ class AnswerEngine:
             month, year = _month_year(self.edu.get("start" if base.startswith("start") else "end"))
             return P(month if base.endswith("month") else year)
 
+        # --- being considered for future roles: yes, in your country first (your pick on HP's form, 2026-12-05)
+        if FUTURE_ROLES.search(L) and not MARKETING.search(L):
+            if f.options:
+                ok = [o for o in f.options if FUTURE_ROLES.search(o) and not re.search(r"\bonly\b|do not|don't|not want|no,", o, re.I)]
+                if ok:
+                    return P(sorted(ok, key=lambda o: (not re.search(r"my country|my region", o, re.I), len(o))),
+                             "Consider you for future roles")
+            if f.kind in ("radio", "select", "combobox"):
+                return P(["Contact and consider me for future recruitment processes in my country", "Option 2",
+                          "Yes, consider me for future opportunities", "Yes"], "Consider you for future roles")
         # --- marketing / message opt-ins (asked as yes/no dropdowns too)
         if re.search(r"opt[- ]?in|receive (whatsapp|sms|text|marketing|promotional)|subscribe|newsletter|"
                      r"future (job )?(opportunities|openings|roles)|talent (community|pool|network)", L):
@@ -897,9 +1025,9 @@ class AnswerEngine:
             pass
         elif MIDDLE.search(L):
             return P(i.middle_name) if i.middle_name else None
-        elif re.search(r"^(legal )?first name|^given name", L):
+        elif re.search(r"^(legal |local )?first name|^(legal |local )?given names?(\(s\))?", L):
             return P(i.first_name_alone if self.has_middle and i.first_name_alone else i.first_name)
-        if short and re.search(r"^(legal )?last name|^surname|^family name", L):
+        if short and re.search(r"^(legal |local )?last name|^surname|^(legal |local )?family name", L):
             return P(i.last_name)
         if re.search(r"preferred (first )?name|nick ?name", L):
             return P(i.preferred_name or i.first_name)
@@ -907,12 +1035,21 @@ class AnswerEngine:
             return P(i.full_name)
         if re.search(r"e-?mail", L):
             return P(i.email)
+        # phone details (your choices, 2026-12-05): no extension; device type "Main"; the country code goes in its
+        # own box (India +91) and the number box gets the number alone, never with +91
+        if short and re.search(r"(phone|mobile).{0,15}ext(ension|\.)?\b|^ext(ension)?\.?$", L):
+            return Answer("SKIP", "profile", "You have no phone extension")
+        if short and re.search(r"phone (device )?type|type of (phone|number)|phone device|number type", L):
+            return P(["Main", "Mobile", "Cell", "Personal"])
+        if short and re.search(r"(country|region).{0,25}(phone |calling |dial(l)?ing )?code|(phone|calling|dial(l)?ing) code|"
+                               r"country code|isd code", L):
+            return P(["India (+91)", "India +91", "India", "+91"]) if f.kind in ("select", "combobox", "radio") else P("+91")
         # a phone-number box, not a question that mentions a phone ("…images captured on a phone camera…")
         if short and re.search(r"phone|mobile|contact number|whatsapp", L) and not QUESTIONISH.search(L) and \
                 not re.search(r"camera|app\b|device|os\b|android|ios", L):
             if f.kind in ("select", "combobox"):
-                return P(["India +91", "India", "+91"])
-            return P(i.phone)
+                return P(["India (+91)", "India +91", "India", "+91"])
+            return P(re.sub(r"\D", "", re.sub(r"^\s*\+?\s*91[\s-]*", "", i.phone or "")) or i.phone)
         if re.search(r"date of birth|^dob|birth ?date", L):
             if f.kind == "date":
                 return P(i.date_of_birth)
@@ -1116,7 +1253,8 @@ class AnswerEngine:
             # "0" also matches "None", "Immediate", "No notice period", "0-15 days" (choose_option knows zero)
             return P(days) if f.kind in ("text", "textarea", "number") else P([days, "Immediate", "Immediately"])
         if re.search(r"earliest|start date|when can you (start|join)|available to (start|join)|availability|"
-                     r"how soon|joining date|date of joining", L):
+                     r"how soon|joining date|date of joining", L) and \
+                not re.search(r"shift|weekend|travel|overtime|interview|hours|night", L):
             if f.kind == "date":
                 return P(date.today().isoformat())
             return P(["Immediately", "Immediate", "As soon as possible", "Within 1 month", "Less than 1 month",

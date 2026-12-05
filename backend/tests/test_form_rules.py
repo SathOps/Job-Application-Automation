@@ -255,8 +255,8 @@ def test_a_question_mentioning_a_phone_camera_never_gets_your_number(engine):
     label = ("Given a large dataset of unlabelled images of sneakers captured on a phone camera, how would you filter "
              "out images which are blurred/out of focus? *")
     assert ask(engine, label, "textarea") is None
-    assert ask(engine, "Phone number", "text") == engine.p.identity.phone
-    assert ask(engine, "Mobile", "tel") == engine.p.identity.phone
+    assert ask(engine, "Phone number", "text") == "9000000000"   # the number alone, no +91 (2026-12-05)
+    assert ask(engine, "Mobile", "tel") == "9000000000"
 
 
 class _FakeChooser(_FakeWriter):
@@ -486,3 +486,64 @@ def test_contact_and_standing_answers_ignore_saved_answers(engine, session):
     assert ask(engine, "Phone", "text") != "Yes - I consent to receiving WhatsApp messages"
     assert ask(engine, "Expected CTC(INR):", "text") != "300000"
     assert ask(engine, "Are you legally authorized to work in the country where this role is located?") == "Yes"
+
+
+@pytest.mark.parametrize(("label", "kind", "want"), [
+    ("When would you be available if an offer was accepted?", "combobox", "Immediately"),
+    ("When are you available to start?", "text", "Immediately"),
+    ("When are you available for a 6-month internship?", "text", "Immediately"),
+    ("How soon can you join?", "text", "Immediately"),
+    ("Availability to join (in days)", "number", "0"),
+    ("Are you available to start immediately?", "combobox", "Yes"),
+])
+def test_you_are_available_immediately(engine, label, kind, want):
+    """Your standing answer (2026-12-05): available immediately, however the question asks it."""
+    got = ask(engine, label, kind)
+    assert (got[0] if isinstance(got, list) else got) == want
+
+
+def test_available_date_is_today(engine):
+    from datetime import date
+    assert ask(engine, "Date available", "date") == date.today().isoformat()
+
+
+def test_local_names_and_phone_parts(engine):
+    """Workday's "Local Given Name(s)" / "Local Family Name"; phone device type Main, India (+91) in its own box,
+    the number alone (never with +91), and no extension (2026-12-05)."""
+    assert ask(engine, "Local Given Name(s)", "text") == engine.ident.first_name
+    assert ask(engine, "Local Family Name", "text") == engine.ident.last_name
+    assert ask(engine, "Phone Device Type")[0] == "Main"
+    assert ask(engine, "Country/Region Phone Code")[0] == "India (+91)"
+    number = ask(engine, "Phone Number", "text")
+    assert number.isdigit() and not number.startswith("91") or len(number) == 10
+    assert "+" not in number
+    assert ask(engine, "Phone Extension", "text") == "SKIP"
+
+
+def test_fresher_family_and_future_roles(engine):
+    """2026-12-05: you're a fresher (no government or company jobs, no conflicts), your family works only at
+    two companies (made-up names here), and you want to be considered for future roles in your country."""
+    engine.forms = {**engine.forms, "family_employers": ["Acme Bank", "ShopCo"]}
+    engine.raw = {**engine.raw, "skills": {"languages": {"strong": ["Python"]}}}
+    no = ["Within the past 5 years, have you been employed by the federal or any state or local government or public "
+          "institution within Australia, United Kingdom, United States and/or Vietnam?",
+          "Conflict of Interest Question 1: HP Policy prohibits employees from engaging in activities that pose a "
+          "conflict(s) of interest. Please advise if you would be engaging in any of the above listed situations.",
+          "Whether you have served or are serving in a government or public body that has regulatory authority over HP.",
+          "Do you have any relatives currently employed by Bosch?", "are you an existing Bosch employee?",
+          "Are you located in US?", "Do you have a family member who works at a competitor of Bosch?",
+          "Would you like to receive SMS updates about your application?"]
+    for label in no:
+        assert ask(engine, label) == "No", label
+    assert ask(engine, "Have you previously worked with Python?") == "Yes"
+    assert ask(engine, "Does a family member of yours work at Acme Bank?") == "Yes"
+    engine.job = engine.job.__class__(**{**engine.job.__dict__, "company": "ShopCo"})
+    assert ask(engine, "Do you have any relatives currently employed by ShopCo?") == "Yes"
+    assert ask(engine, "Conflict of interest: do you have a family member in a substantial role at ShopCo?") is None
+    opts = ["Option 1: Only consider and contact me for my current application; I do not want to be considered for "
+            "future recruitment processes.",
+            "Option 2: Contact and consider me for future recruitment processes in my country.",
+            "Option 3: Contact and consider me for future recruitment processes globally."]
+    f = Field(key="k", label="Choose how you would like your personal data to be used for future recruitment processes.",
+              kind="combobox", required=True, options=opts)
+    assert engine.answer(f).value[0].startswith("Option 2")
