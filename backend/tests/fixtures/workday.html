@@ -14,6 +14,7 @@
   <h3>Work Experience</h3><div id="work"></div><button type="button" data-automation-id="add-work">Add</button>
   <h3>Education</h3><div id="edu"></div><button type="button" data-automation-id="add-edu">Add</button>
   <h3>Languages</h3><div id="lang"></div><button type="button" data-automation-id="add-lang">Add</button>
+  <h3>Websites</h3><div id="web"></div><button type="button" data-automation-id="add-web">Add</button>
   <h3>Skills</h3>
   <p>Enter a skill below and press Enter to see available options. Options load only after you press Enter.</p>
   <div data-automation-id="formField-skills"><div id="chips"></div>
@@ -29,11 +30,17 @@
 </div>
 <script>
 window.nextClicked = false;
-let n = { work: 0, edu: 0, lang: 0 };
+let n = { work: 0, edu: 0, lang: 0, web: 0 };
 const SKILLS = ["Python", "Java", "SQL", "Machine Learning", "Deep Learning", "React", "FastAPI", "PyTorch"];
+// like real Workday (HP's form, 2026-12-05): the field's <label> says "From"; the date group around the Month / Year
+// boxes is labelled by screen-reader text "current value is MM/YYYY"; the Year box is out of the tab order
 function dateField(id, label, parts) {
-  return `<div data-automation-id="formField-${id}"><label>${label}</label><div data-automation-id="dateInputWrapper">` +
-    parts.map((p) => `<input role="spinbutton" aria-label="${p}" data-automation-id="dateSection${p}-input" id="${id}-${p}">`).join("") + `</div></div>`;
+  return `<div data-automation-id="formField-${id}"><label>${label}</label>` +
+    `<div data-automation-id="dateInputWrapper"><span id="sr-${id}" style="position:absolute;left:-9999px">current value is MM/YYYY</span>` +
+    `<div role="group" aria-labelledby="sr-${id}">` +
+    parts.map((p, i) => `<input type="text" role="spinbutton" aria-label="${p}" data-automation-id="dateSection${p}-input" ` +
+      `id="${id}-${p}" tabindex="${i === 0 ? 0 : -1}" aria-valuenow="">`).join("") +
+    `</div></div></div>`;
 }
 function drop(id, label, opts) {
   return `<div data-automation-id="formField-${id}"><label for="${id}">${label}</label>` +
@@ -56,11 +63,15 @@ const blocks = {
     drop(`ln-${i}`, "Language<abbr>*</abbr>", "English|Hindi|Telugu|Japanese") +
     `<input type="checkbox" id="fl-${i}"><label for="fl-${i}">I am fluent in this language</label>` +
     drop(`rd-l${i}`, "Reading", "1 - Beginner|2 - Intermediate|3 - Advanced|4 - Fluent|5 - Native") + `</div>`,
+  web: (i) => `<div role="group" aria-labelledby="h-web-${i}"><h4 id="h-web-${i}">Websites ${i}</h4>` +
+    `<label for="url-${i}">URL<abbr>*</abbr></label><input id="url-${i}"></div>`,
 };
 for (const k of Object.keys(blocks)) {
   document.querySelector(`[data-automation-id="add-${k}"]`).addEventListener("click", (e) => {
     n[k]++;
     document.getElementById(k).insertAdjacentHTML("beforeend", blocks[k](n[k]));
+    // like HP after a "Save and Continue" with empty dates: they start out flagged as required
+    document.querySelectorAll(`#${k} [role=spinbutton]`).forEach((el) => el.setAttribute("aria-invalid", "true"));
     e.target.textContent = "Add Another";
   });
 }
@@ -85,6 +96,32 @@ document.addEventListener("click", (e) => {
   if (b.getAttribute("aria-expanded") === "true") { document.querySelectorAll("[role=listbox]").forEach((l) => l.remove()); b.setAttribute("aria-expanded", "false"); return; }
   openList(b, ["Select One", ...b.dataset.options.split("|")], (t) => { b.textContent = t; });
 });
+// Workday's date boxes: only key presses count (their own value is aria-valuenow); text set in code just shows
+document.addEventListener("keydown", (e) => {
+  const el = e.target;
+  if (el.getAttribute && el.getAttribute("role") === "spinbutton" && /^\d$/.test(e.key)) {
+    e.preventDefault();
+    const max = el.getAttribute("aria-label") === "Month" ? 2 : 4;
+    const typed = ((el.dataset.typed || "") + e.key).slice(-max);
+    el.dataset.typed = typed;
+    el.value = typed;
+    el.setAttribute("aria-valuenow", String(Number(typed)));
+  }
+}, true);
+// like HP's form: a date shows "required" until the box is clicked after it has a value (typing alone isn't enough)
+document.addEventListener("focusout", (e) => {
+  const el = e.target;
+  if (el.getAttribute && el.getAttribute("role") === "spinbutton" && !el.getAttribute("aria-valuenow")) {
+    el.setAttribute("aria-invalid", "true");
+  }
+}, true);
+document.addEventListener("click", (e) => {
+  const el = e.target;
+  if (el.getAttribute && el.getAttribute("role") === "spinbutton" && el.getAttribute("aria-valuenow")) {
+    el.setAttribute("aria-invalid", "false");
+  }
+}, true);
+
 // Workday's search box: "No Items." until you press Enter; results arrive a moment later
 const skills = document.getElementById("skills");
 const pickSkill = (t) => { document.getElementById("chips").insertAdjacentHTML("beforeend", `<span class="chip">${t}</span>`); skills.value = ""; };

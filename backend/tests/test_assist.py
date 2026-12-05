@@ -27,6 +27,10 @@ FORM = Path(__file__).parent / "fixtures" / "form.html"
      {"lever": "zeta:d7608271-a46f-4783-b5a9-05737398d320"}),
     ("https://jobs.smartrecruiters.com/BoschGroup/744000163675569-generative-ai-agent-systems-engineer",
      {"smartrecruiters": "BoschGroup:744000163675569"}),
+    ("https://agilonhealth.wd1.myworkdayjobs.com/External/job/India_Bangalore/Associate-Software-Engineer_R003701-1/apply?source=LinkedIn",
+     {"workday": "agilonhealth:R003701-1"}),
+    ("https://statestreet.wd1.myworkdayjobs.com/en-US/Global/job/Bangalore-India/Technology-Early-Career-Entry-Program_R-800791",
+     {"workday": "statestreet:R-800791"}),
     ("https://example.com/careers/123", {}),
 ])
 def test_page_ids(url, ids):
@@ -187,7 +191,8 @@ def test_extension_fills_a_form_end_to_end(client, browser):
     assert page.is_checked("input[name=auth][value=y]") and page.is_checked("input[name=visa][value=n]")
     assert page.evaluate("document.getElementById('hear').selectedOptions[0].text") == "Other"
     assert page.evaluate("document.getElementById('resume').files[0].name") == "ai-ml-engineer.pdf"
-    assert page.is_checked("#privacy") and not page.is_checked("#news")
+    # privacy ticked; "Send me future job opportunities" ticked too: you want to be considered for future roles
+    assert page.is_checked("#privacy") and page.is_checked("#news")
     assert "Thank you" not in page.inner_text("body")                  # never submitted
     assert "rgb(245, 158, 11)" in page.get_attribute("#cf", "style")    # Codeforces rating highlighted: needs you
     page.fill("#cf", "1450")

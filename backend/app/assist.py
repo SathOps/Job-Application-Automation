@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field as PField, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
-from app import families, tracker
+from app import families, openness, tracker
 from app.api import get_session, get_settings
 from app.apply.answers import SENSITIVE, AnswerEngine, AnswerWriter, JobContext, never_banked
 from app.apply.fill import choose_option
@@ -78,6 +78,12 @@ def page_ids(url: str) -> dict[str, str]:
         m = re.match(r"/([\w.-]+)/(\d{6,})", path)
         if m:
             out["smartrecruiters"] = f"{m.group(1)}:{m.group(2)}"
+    elif host.endswith("myworkdayjobs.com"):
+        # https://agilonhealth.wd1.myworkdayjobs.com/en-US/External/job/India_Bangalore/Associate-Software-Engineer_R003701-1/apply
+        # -> "agilonhealth:R003701-1" (tenant : requisition id), as the job finder stores it
+        m = re.search(r"/job/[^/]+/[^/]*_([A-Za-z0-9][A-Za-z0-9-]*)(?:/|$)", path)
+        if m:
+            out["workday"] = f"{host.split('.')[0]}:{m.group(1)}"
     return out
 
 
@@ -112,7 +118,7 @@ def _norm(url: str) -> str:
 
 def find_job(session: Session, url: str, page_title: str = "") -> Job | None:
     ids = page_ids(url)
-    for source in ("linkedin", "wellfound", "unstop", "greenhouse", "lever", "ashby", "smartrecruiters"):
+    for source in ("linkedin", "wellfound", "unstop", "greenhouse", "lever", "ashby", "smartrecruiters", "workday"):
         if source in ids:
             job = session.scalar(select(Job).where(Job.source == source, Job.external_id == ids[source]))
             if job:
@@ -157,7 +163,8 @@ def _writer(request: Request, raw: dict, session: Session) -> AnswerWriter | Non
 def _resume_for(profile: Profile, raw: dict, job: Job | None, page_title: str) -> str | None:
     keys = [f.key for f in profile.targeting.role_families]
     title = job.title if job else page_title
-    key = families.refine(title, job.role_family, keys) if job and job.role_family else families.family_from_title(title, keys)
+    key = families.refine(title, job.role_family, keys, job.description or "") if job and job.role_family \
+        else families.family_from_title(title, keys)
     fam = profile.family(key) if key else None
     if fam is None:
         low = page_title.lower()
@@ -241,7 +248,8 @@ def ping(session: Session = Depends(get_session), settings: Settings = Depends(g
     profile, raw = load_profile_with_raw(settings.profile_path)
     # how many entries each "Add" section should get (Workday's Work Experience / Education / Languages)
     blocks = {"work experience": len(raw.get("experience") or []), "education": 1 if raw.get("education") else 0,
-              "language": len(raw.get("spoken_languages") or [])}
+              "language": len(raw.get("spoken_languages") or []),
+              "website": 1 if (raw.get("identity") or {}).get("links", {}).get("portfolio") else 0}
     return {"ok": True, "version": EXTENSION_VERSION, "blocks": blocks,
             "name": profile.identity.preferred_name or profile.identity.first_name}
 
@@ -405,11 +413,30 @@ def submitted(body: SubmittedIn, session: Session = Depends(get_session),
     return {"application_id": app.id, "status": app.status.value}
 
 
+@router.post("/debug")
+def debug_report(body: dict, settings: Settings = Depends(get_settings)) -> dict:
+    """The shape of fields the extension left empty on a Workday page (tags, roles, labels; never values). Kept in
+    data/debug/empty-fields.json (the last 10 reports) so a field the app can't fill can be fixed."""
+    import json
+
+    folder = Path(settings.data_dir) / "debug"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "empty-fields.json"
+    try:
+        old = json.loads(path.read_text()) if path.exists() else []
+    except ValueError:
+        old = []
+    entry = {"at": utcnow().isoformat(timespec="seconds"), "url": str(body.get("url", ""))[:300],
+             "fields": (body.get("fields") or [])[:40]}
+    path.write_text(json.dumps([*old, entry][-10:], indent=1))
+    return {"ok": True, "fields": len(entry["fields"])}
+
+
 @router.get("/next")
 def next_job(session: Session = Depends(get_session), settings: Settings = Depends(get_settings),
              skip: str = "") -> dict:
     """The best queued job to apply to with the extension, respecting your per-site daily limits."""
-    _, raw = load_profile_with_raw(settings.profile_path)
+    profile, raw = load_profile_with_raw(settings.profile_path)
     limits = daily_limits(raw)
     done = submitted_today(session)
     full = {s for s, n in limits.items() if n and done.get(s, 0) >= n}
@@ -419,9 +446,19 @@ def next_job(session: Session = Depends(get_session), settings: Settings = Depen
         .where(Application.status == AppStatus.QUEUED).order_by(Job.priority.desc().nulls_last(), Application.id)
     ).all()
     waiting = [a for a in apps if fill_method(a.job) == "extension" and a.id not in skip_ids]
+    checks = 0
     for a in waiting:
         if a.job.source in full:
             continue
+        # never suggest a posting that closed or only takes people living elsewhere (a few live checks at most)
+        if checks < 5:
+            checks += 1
+            try:
+                openness.sweep(session, profile, app_ids=[a.id], pause=0)
+            except Exception:  # noqa: BLE001  (can't tell: suggest it)
+                session.rollback()
+            if a.status != AppStatus.QUEUED:
+                continue
         return {"application_id": a.id, "url": a.job.url, "company": a.job.company, "title": a.job.title,
                 "source": a.job.source, "remaining": len(waiting), "today": done, "limits": limits}
     return {"application_id": None, "remaining": len(waiting), "today": done, "limits": limits,

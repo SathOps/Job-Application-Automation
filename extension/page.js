@@ -19,6 +19,12 @@
   const isDropButton = (el) => el.tagName === "BUTTON" && el.getAttribute("aria-haspopup") === "listbox";
   const buttonChoice = (el) => { const t = txt(el); return /^(select one|select|choose)$/i.test(t) ? "" : t; };
   // Workday dates: separate Month / Day / Year boxes under one "From" / "To" label
+  // what an empty date box shows as its own value on some sites ("MM", "YYYY"): not an answer
+  const PLACEHOLDER_VALUE = /^\s*(mm|dd|yyyy|yy|m|d|y|mm\/yyyy|mm\/dd\/yyyy|dd\/mm\/yyyy)\s*$/i;
+  const realValue = (el) => { const v = (el.value || "").trim(); return PLACEHOLDER_VALUE.test(v) ? "" : v; };
+  // a Workday date box counts as filled only when Workday took the value (aria-valuenow), not when it just shows it
+  const answered = (el) => el.getAttribute("role") === "spinbutton" && el.hasAttribute("aria-valuenow")
+    ? !!(el.getAttribute("aria-valuenow") || "").trim() : !!realValue(el);
   const datePart = (el) => {
     const a = `${el.getAttribute("aria-label") || ""} ${el.getAttribute("data-automation-id") || ""}`;
     if (el.getAttribute("role") !== "spinbutton" && !/dateSection/i.test(a)) return "";
@@ -71,7 +77,7 @@
     // Workday: each added block is a group labelled by its numbered heading ("Work Experience 2")
     for (let g = el.closest('[role="group"][aria-labelledby]'); g; g = g.parentElement?.closest('[role="group"][aria-labelledby]')) {
       const t = g.getAttribute("aria-labelledby").split(/\s+/).map((i) => txt(document.getElementById(i))).join(" ").trim();
-      if (t && t.length <= 60 && /\d$/.test(t)) return t;
+      if (t && t.length <= 60 && /\d$/.test(t) && !/current value|\d+\/\d+$/i.test(t)) return t;
     }
     let node = el;
     for (let depth = 0; node && depth < 10; depth++) {
@@ -89,12 +95,33 @@
     return "";
   }
 
+  // The name of the date field a Month / Year box belongs to ("From", "To (Actual or Expected)"). Workday puts it on
+  // the group around the boxes (aria-labelledby), not on a <label> next to them.
+  function dateFieldName(el) {
+    const clean = (t) => (t || "").replace(/[*✱]\s*$/, "").replace(/\s+/g, " ").trim();
+    // Workday: the form field's own label ("From*"); its date group is labelled "current value is MM/YYYY", which
+    // only screen readers see (2026-12-05, HP's form)
+    const own = el.closest('[data-automation-id^="formField"]')?.querySelector("label, legend");
+    if (own && txt(own) && !own.contains(el)) return clean(txt(own));
+    for (let g = el.closest('[role="group"][aria-labelledby]'); g; g = g.parentElement?.closest('[role="group"][aria-labelledby]')) {
+      const t = clean(g.getAttribute("aria-labelledby").split(/\s+/).map((i) => txt(document.getElementById(i))).join(" "));
+      if (t && t.length <= 60 && !/\d$/.test(t) && !/current value|mm\/|yyyy/i.test(t)) return t;  // not a block heading
+    }
+    const ff = el.closest('[data-automation-id^="formField"]');
+    let n = ff || el.parentElement;
+    for (let d = 0; n && d < 6; d++, n = n.parentElement) {
+      const l = [...n.querySelectorAll("label, legend")].find((x) => !x.contains(el) && txt(x) && !x.querySelector("input"));
+      if (l) return clean(txt(l));
+      if (ff) break;
+    }
+    return "";
+  }
+
   function labelFor(el) {
     const part = datePart(el);
     if (part) {  // "From Month", "To (Actual or Expected) Year"
-      const box = el.closest('[data-automation-id^="formField"], fieldset, [role="group"]');
-      const l = box && [...box.querySelectorAll("label, legend")].find((x) => !x.contains(el) && txt(x));
-      if (l) return `${txt(l).replace(/[*✱]\s*$/, "").trim()} ${part}`;
+      const name = dateFieldName(el);
+      if (name) return `${name} ${part}`;
     }
     if (el.id) {
       const l = scope(el).querySelector(`label[for="${CSS.escape(el.id)}"]`) ||
@@ -211,7 +238,8 @@
       if (el.id && (el.id.startsWith("iti-") || el.id.startsWith("g-recaptcha"))) continue;
       if (el.name && /recaptcha|captcha|csrf|token/i.test(el.name)) continue;
       if (type !== "file" && type !== "radio" && type !== "checkbox" && el.getAttribute("role") !== "combobox" &&
-          (el.getAttribute("aria-hidden") === "true" || el.tabIndex === -1 || getComputedStyle(el).opacity === "0")) continue;
+          (el.getAttribute("aria-hidden") === "true" || (el.tabIndex === -1 && !datePart(el)) ||
+           getComputedStyle(el).opacity === "0")) continue;
       if (type !== "file" && type !== "radio" && type !== "checkbox" && !visible(el)) continue;
       if (type === "radio" || type === "checkbox") {
         const gk = el.name || el.closest("fieldset")?.id || mark(el);
@@ -219,6 +247,9 @@
         continue;
       }
       let label = headed || labelFor(el);
+      // one box for a whole date ("MM/YYYY"): tell the app the format it wants
+      const fmt = (el.placeholder || "").trim();
+      if (type !== "file" && /^(mm|dd|yyyy|yy)([\/.\-](mm|dd|yyyy|yy))+$/i.test(fmt) && !label.includes(fmt)) label = `${label} (${fmt})`;
       if (type === "file") {
         // Greenhouse's newer form labels both upload boxes "Attach": the box's id / name / own heading says which
         const which = `${el.id} ${el.name} ${el.getAttribute("aria-label") || ""} ${el.getAttribute("aria-labelledby") || ""} ` +
@@ -240,10 +271,10 @@
         maxlength: el.maxLength > 0 ? el.maxLength : null,
         section: sectionOf(el),
         current: el.tagName === "SELECT" ? (el.selectedIndex > 0 ? el.options[el.selectedIndex].text.trim().slice(0, 200) : "")
-          : type === "file" ? "" : (el.value || "").slice(0, 80),
+          : type === "file" ? "" : realValue(el).slice(0, 80),
         filled: type === "file" ? !!el.files?.length
           : el.tagName === "SELECT" ? el.selectedIndex > 0
-          : !!(el.value && el.value.trim()),
+          : answered(el),
       });
     }
     for (const el of deepAll(root, DROP_BUTTONS)) {
@@ -270,6 +301,61 @@
       });
     }
     return out;
+  }
+
+  // Date boxes (Workday's Month / Year spinbuttons, "MM/YYYY" boxes) only take what's typed into them: a value set
+  // in code is ignored. Type it the way the browser does for a person, then fall back to setting it.
+  async function typeDate(el, value) {
+    const digits = (t) => (t || "").replace(/\D/g, "");
+    const spin = el.getAttribute("role") === "spinbutton" || el.hasAttribute("aria-valuenow");
+    // a spinbutton (Workday) only counts what its own value (aria-valuenow) says; the text it shows can be stale
+    const took = () => spin && el.hasAttribute("aria-valuenow")
+      ? Number(digits(el.getAttribute("aria-valuenow"))) === Number(digits(value))
+      : digits(realValue(el)) === digits(value);
+    const keys = async () => {  // key by key, the way a keyboard sends them
+      for (const ch of value) {
+        const code = ch.charCodeAt(0);
+        for (const kind of ["keydown", "keypress"]) {
+          el.dispatchEvent(new KeyboardEvent(kind, { key: ch, code: /\d/.test(ch) ? `Digit${ch}` : "", keyCode: code,
+            which: code, charCode: kind === "keypress" ? code : 0, bubbles: true, cancelable: true, composed: true }));
+        }
+        el.dispatchEvent(new InputEvent("input", { data: ch, inputType: "insertText", bubbles: true, composed: true }));
+        el.dispatchEvent(new KeyboardEvent("keyup", { key: ch, keyCode: code, which: code, bubbles: true, composed: true }));
+        await sleep(50);
+      }
+      await sleep(100);
+    };
+    el.focus();
+    el.click();
+    await sleep(80);
+    if (spin && realValue(el) && !took()) setNative(el, "", false);  // a date shown but never accepted: start over
+    if (spin) await keys();
+    if (!took()) {
+      try { el.select?.(); } catch (e) { /* spinbuttons can't select */ }
+      try { document.execCommand("insertText", false, value); } catch (e) { /* not supported here */ }
+      await sleep(100);
+    }
+    if (!took() && !spin) await keys();
+    if (!took()) setNative(el, value, false);
+    el.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+    await commitDate(el);
+    return took();
+  }
+
+  // Workday keeps "This field is required" on a date it has already taken until the box is clicked and left
+  // (2026-12-05: "when i click on it once, it registers and the errors goes"). Do exactly that: press on the box,
+  // focus it, then move focus away.
+  async function commitDate(el) {
+    for (const kind of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) {
+      const Ev = kind.startsWith("pointer") && window.PointerEvent ? PointerEvent : MouseEvent;
+      el.dispatchEvent(new Ev(kind, { bubbles: true, cancelable: true, composed: true, view: window, button: 0 }));
+    }
+    el.focus();
+    await sleep(120);
+    const now = document.activeElement;
+    if (now && now !== document.body) now.blur();
+    el.dispatchEvent(new FocusEvent("focusout", { bubbles: true, composed: true }));
+    await sleep(150);
   }
 
   function setNative(el, value, blur = true) {
@@ -504,9 +590,17 @@
           if (f.filled) { kept++; continue; }
           (await fillCombobox(el, a.value)) ? filled++ : failed.push(a.key);
         } else {
+          if (f.filled && datePart(el)) { await commitDate(el); kept++; continue; }  // taken but still flagged: click it
           if (f.filled) { kept++; continue; }   // keep what the site pre-filled from your profile
           let v = String(a.value ?? "");
           if (f.maxlength && v.length > f.maxlength) v = v.slice(0, f.maxlength);
+          if (datePart(el) || /^(mm|dd|yyyy)([\/.\-](mm|dd|yyyy))+$/i.test((el.placeholder || "").trim())) {
+            await typeDate(el, v);
+            filled++;
+            el.style.outline = "2px solid #22c55e";
+            el.title = "Filled by Job Applications";
+            continue;
+          }
           setNative(el, v, false);
           await pickSuggestion(el, v);
           el.dispatchEvent(new Event("blur", { bubbles: true, composed: true }));
@@ -603,5 +697,36 @@
     return added;
   }
 
-  window.__jobAppFill = { scan, fill, readValues, addBlocks, pageText: () => (document.body?.innerText || "").slice(0, 20000) };
+  // Workday only: the shape of each form field that is still empty after filling (tags, roles, labels, sizes;
+  // never values), so a field the app can't see or fill can be fixed. Sent to your own app, nowhere else.
+  function emptyFieldReport() {
+    if (!WORKDAY) return [];
+    const out = [];
+    for (const box of deepAll(document, '[data-automation-id^="formField"]')) {
+      if (!visible(box)) continue;
+      const ctrls = [...box.querySelectorAll("input, textarea, select, button, [role=spinbutton], [role=combobox]")];
+      const isDate = ctrls.some((c) => datePart(c));
+      if (!ctrls.length || (!isDate && ctrls.some((c) => c.matches("input:not([type=checkbox]):not([type=radio]), textarea") && realValue(c)))) continue;
+      const label = txt(box.querySelector("label, legend")) || "";
+      out.push({
+        field: box.getAttribute("data-automation-id"), label: label.slice(0, 80), section: sectionOf(ctrls[0]),
+        controls: ctrls.slice(0, 8).map((c) => {
+          const r = c.getBoundingClientRect(), cs = getComputedStyle(c);
+          return { tag: c.tagName.toLowerCase(), type: c.type || "", role: c.getAttribute("role") || "",
+            id: (c.id || "").slice(0, 60), auto: c.getAttribute("data-automation-id") || "",
+            aria: (c.getAttribute("aria-label") || "").slice(0, 60), labelledby: !!c.getAttribute("aria-labelledby"),
+            placeholder: (c.placeholder || "").slice(0, 20), shows: PLACEHOLDER_VALUE.test(c.value || "") ? c.value : (c.value ? "<filled>" : ""),
+            tabindex: c.getAttribute("tabindex"), hidden: c.getAttribute("aria-hidden"), w: Math.round(r.width), h: Math.round(r.height),
+            opacity: cs.opacity, scanned: !!c.dataset.jaFill, seenAs: c.dataset.jaFill ? labelFor(c).slice(0, 60) : "",
+            shown: datePart(c) ? (c.value || "").slice(0, 10) : undefined,   // a date's digits, never personal text
+            valuenow: c.hasAttribute("aria-valuenow") ? c.getAttribute("aria-valuenow") : undefined,
+            invalid: c.getAttribute("aria-invalid") || undefined };
+        }),
+      });
+      if (out.length >= 40) break;
+    }
+    return out;
+  }
+
+  window.__jobAppFill = { scan, fill, readValues, addBlocks, emptyFieldReport, pageText: () => (document.body?.innerText || "").slice(0, 20000) };
 })();

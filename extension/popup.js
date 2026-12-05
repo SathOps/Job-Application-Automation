@@ -173,6 +173,12 @@ $("fill").addEventListener("click", async () => {
       res.answers.push(...res2.answers);
       state.unresolved = res.unresolved;
     }
+    // Workday: tell the app the shape of fields still empty, so ones it can't handle can be fixed (no values)
+    try {
+      const rep = await inPage(() => window.__jobAppFill.emptyFieldReport());
+      const empty = rep.flatMap((r) => r.result || []);
+      if (empty.length) await api("/debug", { url: tab.url.split("?")[0], fields: empty });
+    } catch (e) { /* only a report */ }
     // What the app put in each field, so changes you make before submitting can be learned
     const labelOf = Object.fromEntries(fields.map((f) => [f.key, f.label]));
     state.filled = res.answers.filter((a) => a.kind !== "file")

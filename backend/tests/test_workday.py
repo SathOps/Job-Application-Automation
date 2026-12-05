@@ -28,8 +28,10 @@ def wd_client(settings, tmp_path):
         {"title": "Freelance Designer", "organization": "Self-employed", "location": "Hyderabad", "start": "2023-01",
          "end": None, "bullets": ["Designed C."]},
     ]
-    raw["education"][0].update({"start": "2023-08", "end": "2027-05", "cgpa": 7.72, "cgpa_scale": 10})
-    raw["spoken_languages"] = [{"language": "English", "level": "Fluent", "proficiency": "Advanced"}, {"language": "Telugu", "level": "Native"}]
+    raw["education"][0].update({"start": "2023-08", "end": "2027-05", "cgpa": 8.25, "cgpa_scale": 10})
+    raw["spoken_languages"] = [{"language": "English", "level": "Fluent", "proficiency": "max"},
+                               {"language": "Telugu", "level": "Native", "proficiency": "Advanced"}]
+    raw["identity"].setdefault("links", {})["portfolio"] = "https://example.com/me"
     raw.setdefault("skills", {})["languages"] = {"strong": ["Python", "Java", "SQL"]}
     path = tmp_path / "profile.yaml"
     path.write_text(yaml.safe_dump(raw, allow_unicode=True))
@@ -46,11 +48,11 @@ def test_workday_experience_and_questions_are_filled(wd_client, browser):
     page.add_script_tag(content=(EXT / "page.js").read_text())
 
     blocks = wd_client.get("/api/assist/ping").json()["blocks"]
-    assert blocks == {"work experience": 2, "education": 1, "language": 2}
-    assert page.evaluate("(c) => window.__jobAppFill.addBlocks(c)", blocks) == 5
+    assert blocks == {"work experience": 2, "education": 1, "language": 2, "website": 1}
+    assert page.evaluate("(c) => window.__jobAppFill.addBlocks(c)", blocks) == 6
     assert page.evaluate("(c) => window.__jobAppFill.addBlocks(c)", blocks) == 0  # never more than you have
     assert page.locator("h4").all_inner_texts() == ["Work Experience 1", "Work Experience 2", "Education 1",
-                                                     "Language 1", "Language 2"]
+                                                     "Language 1", "Language 2", "Websites 1"]
 
     fields = page.evaluate("window.__jobAppFill.scan()")
     by = {(f["section"], f["label"].rstrip("*✱ ").strip()): f for f in fields}
@@ -67,14 +69,21 @@ def test_workday_experience_and_questions_are_filled(wd_client, browser):
     v = page.input_value
     assert v("#jt-1") == "AI Intern" and v("#co-1") == "Example Labs" and v("#loc-1") == "Hyderabad, India"
     assert v("#from-w1-Month") == "05" and v("#from-w1-Year") == "2026" and v("#to-w1-Year") == "2026"
+    # Workday took them (its own value), not just shows them, and no "required" error is left
+    now = lambda sel: page.get_attribute(sel, "aria-valuenow")
+    assert now("#from-w1-Month") == "5" and now("#from-w1-Year") == "2026" and now("#to-w1-Month") == "6"
+    assert now("#from-e1-Year") == "2023" and now("#to-e1-Year") == "2027"
+    flagged = page.eval_on_selector_all("[role=spinbutton][aria-invalid=true]", "els => els.map(e => e.id)")
+    assert flagged in ([], ["to-w2-Month", "to-w2-Year"]), flagged  # only the job you still do has no end date
     assert v("#rd-1") == "- Built A.\n- Shipped B." and not page.is_checked("#cur-1")
-    assert v("#jt-2") == "Freelance Designer" and page.is_checked("#cur-2") and v("#to-w2-Year") == ""
-    assert v("#sc-1") == "Example University" and v("#gpa-1") == "7.72"
+    assert v("#jt-2") == "Freelance Designer" and page.is_checked("#cur-2") and v("#to-w2-Year") in ("", "YYYY")  # still there
+    assert v("#sc-1") == "Example University" and v("#gpa-1") == "8.25"
     assert v("#from-e1-Year") == "2023" and v("#to-e1-Year") == "2027"
     text = page.inner_text
     assert text("#deg-1") == "Bachelor of Technology"
     assert text("#ln-1") == "English" and text("#ln-2") == "Telugu" and page.is_checked("#fl-1")
-    assert text("#rd-l1") == "3 - Advanced" and text("#rd-l2") == "5 - Native"  # your English level; Telugu native
+    assert text("#rd-l1") == "5 - Native" and text("#rd-l2") == "3 - Advanced"  # English: the top level; Telugu Advanced
+    assert v("#url-1") == "https://example.com/me"
     assert text("#q18") == "Yes" and text("#qexp") == "No" and text("#qboard") == "No"
     assert {"Python", "Java", "SQL"} <= set(page.locator(".chip").all_inner_texts())
     assert page.locator("[role=listbox]").count() == 0           # no list left open
