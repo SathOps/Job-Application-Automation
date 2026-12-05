@@ -292,6 +292,15 @@ def run_apply(factory: sessionmaker[Session], settings: Settings, *, run_id: int
         if app_ids:
             stmt = stmt.where(Application.id.in_(app_ids))
         apps = s.scalars(stmt.order_by(Job.priority.desc().nulls_last(), Application.id).limit(batch)).all()
+        if apps and not app_ids:  # drop postings that closed (or only take locals elsewhere) before opening them
+            try:
+                from app import openness
+
+                openness.sweep(s, profile, app_ids=[a.id for a in apps], pause=0.2)
+                apps = [a for a in apps if a.status == AppStatus.QUEUED]
+            except Exception as exc:  # noqa: BLE001
+                s.rollback()
+                log.warning("Open-postings check failed: %s", exc)
 
         def watchdog(filling_done: threading.Event) -> None:
             while not filling_done.wait(min(30.0, stall_seconds / 4)):

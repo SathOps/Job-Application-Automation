@@ -276,6 +276,64 @@ def pay_too_low(text: str, job_type: JobType, profile: Profile) -> str | None:
     return None
 
 
+# Postings only open to people who ALREADY live somewhere else ("must be currently based in Bangalore", "local
+# candidates only", "candidates from <your city> are not eligible"). Your city comes from your profile (2026-12-05: don't suggest
+# these). A job that just asks you to relocate is fine: you're open to relocating.
+_PLACE = r"(?:the\s+)?(?P<place>[^.;:\n()]{2,60})"
+LIVES_THERE = [
+    re.compile(r"(?:only|must|should|need to|needs to|required to|have to|has to)\s+(?:already\s+)?(?:be\s+)?"
+               r"(?:currently\s+)?(?:located|based|residing|reside|living|live|staying|stay)\s+(?:in|at|within|near|around|"
+               r"out of)\s+" + _PLACE, re.I),
+    re.compile(r"(?:candidates|applicants|students|freshers|people|interns)\s+(?:who\s+are\s+)?(?:currently\s+)?"
+               r"(?:from|based in|located in|residing in|living in|staying in)\s+(?:the\s+)?(?P<place>[^.;:\n()]{2,40}?)"
+               r"\s+only\b", re.I),
+    re.compile(r"(?:only|strictly|exclusively)\s+(?:open\s+)?(?:to|for)\s+(?:candidates|applicants|students|people|those)"
+               r"\s+(?:who\s+are\s+)?(?:currently\s+)?(?:from|based in|located in|residing in|living in|in)\s+" + _PLACE, re.I),
+    re.compile(r"(?:within|in)\s+(?:a\s+)?(?:reasonable\s+)?(?:daily\s+)?(?:commut\w+|travel\w*)\s+distance\s+"
+               r"(?:of|from|to)\s+(?:our\s+)?(?:office\s+(?:in|at)\s+)?" + _PLACE, re.I),
+]
+NOT_FROM = re.compile(r"(?:candidates|applicants|people|those|students)\s+(?:currently\s+)?(?:from|based in|located in|"
+                      r"residing in|living in|in)\s+(?:the\s+)?(?P<place>[^.;:\n()]{2,60}?)\s+(?:are\s+|will\s+)?"
+                      r"(?:not\s+(?:be\s+)?(?:eligible|considered|accepted)|need not apply|cannot apply|should not apply)", re.I)
+LOCAL_ONLY = re.compile(r"local candidates only|only local candidates|\blocals only|only (?:candidates|applicants) "
+                        r"(?:from|in) the same city|must be a local", re.I)
+CAN_MOVE = re.compile(r"relocat|willing to (?:move|shift)|open to (?:moving|shifting)", re.I)
+ANYWHERE = re.compile(r"\bindia\b|anywhere|remote|any (?:city|location)|time ?zones?|\bist\b|\butc\b|\bgmt\b", re.I)
+A_PLACE = re.compile(r"\b(?:uk|united kingdom|london|europe|\beu\b|canada|singapore|germany|dubai|uae|australia|japan|"
+                     r"the area|metro|bay area|state of|county)\b", re.I)
+
+
+def _home_pattern(profile: Profile) -> str | None:
+    city = (profile.identity.city or "").strip()
+    return LOCATION_ALIASES.get(city.lower(), re.escape(city)) if city else None
+
+
+def location_locked(description: str, location: str, profile: Profile) -> str | None:
+    """Why a posting is closed to you because of where you live (None when it isn't)."""
+    text = description or ""
+    if not text:
+        return None
+    home = _home_pattern(profile)
+    city = profile.identity.city or "your city"
+    for m in NOT_FROM.finditer(text):
+        if home and re.search(home, m.group("place"), re.I):
+            return f"Not open to candidates in {city}"
+    for rx in LIVES_THERE:
+        for m in rx.finditer(text):
+            place = m.group("place").strip(" ,-")
+            if home and re.search(home, place, re.I):
+                return None  # your own city is where they want you
+            if ANYWHERE.search(place) or CAN_MOVE.search(text[m.start(): m.end() + 120]):
+                continue
+            if not (INDIAN_CITY.search(place) or US_LOCATION.search(place) or A_PLACE.search(place)):
+                continue  # "located in a quiet place with good internet": not a city
+            named = INDIAN_CITY.search(place) or US_LOCATION.search(place) or A_PLACE.search(place)
+            return f"Only for people already living in {named.group(0).strip(' ,').title() if named else place[:40]}"
+    if LOCAL_ONLY.search(text) and not (home and re.search(home, location or "", re.I)):
+        return f"Only for local candidates ({(location or 'another city')[:40]})"
+    return None
+
+
 def check_full(title: str, location: str, remote: bool, description: str, compensation: str | None,
                employment_type: str | None, profile: Profile) -> Verdict:
     reason = check_title(title, profile)
@@ -286,6 +344,9 @@ def check_full(title: str, location: str, remote: bool, description: str, compen
         return v
     v.job_type = job_type_for(title, employment_type)
     desc = description or ""
+    locked = location_locked(desc, location, profile)
+    if locked:
+        return Verdict(False, locked, job_type=v.job_type)
     v.entry_signal = bool(ENTRY_STRONG.search(title)) or bool(re.search(r"\b0\s*(?:-|–|to)\s*[12]\s*years?", desc, re.I))
     v.min_years = min_years_required(desc)
     if v.job_type == JobType.FULL_TIME and v.min_years is not None and v.min_years >= 2 and not v.entry_signal:

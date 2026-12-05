@@ -232,7 +232,7 @@ def match_new_jobs(ctx: _Ctx, matcher: Matcher) -> None:
             job = by_id[r.ref]
             # the title decides when it clearly names the role (the AI over-used your top family, Agentic AI)
             r.role_family = families.refine(job.title, r.role_family,
-                                            [f.key for f in ctx.profile.targeting.role_families])
+                                            [f.key for f in ctx.profile.targeting.role_families], job.description or "")
             job.role_family = r.role_family
             job.match_score = r.score
             job.match_reason = r.reason
@@ -350,6 +350,19 @@ def run_discovery(factory: sessionmaker[Session], settings: Settings, *, run_id:
         matcher = matcher or build_matcher(profile, raw_profile, session)
         match_new_jobs(ctx, matcher)
         queue_best(ctx)
+        # don't suggest postings that closed, or that only take people already living in another city
+        ctx.progress("Checking that waiting jobs are still open")
+        try:
+            from app import openness
+
+            openness.skip_locked_jobs(session, profile)
+            gone = openness.sweep(session, profile)
+            if gone["closed"] or gone["location"]:
+                ctx.error(f"Removed {gone['closed']} closed posting(s) and {gone['location']} only open to people "
+                          f"living elsewhere")
+        except Exception as exc:  # noqa: BLE001  (never fails the search)
+            session.rollback()
+            log.warning("Open-postings check failed: %s", exc)
         if run.apps_queued:
             from app.notify import notify
 

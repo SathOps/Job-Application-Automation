@@ -14,6 +14,7 @@ from app.profile import load_profile
 
 FIXTURE_PROFILE = Path(__file__).parent / "fixtures" / "profile.yaml"
 os.environ["JOBAPP_SCHEDULER"] = "0"
+os.environ["JOBAPP_OFFLINE"] = "1"  # the open-postings check never reaches real job sites in tests
 # Never use your real keys or Gmail in tests: empty values also stop .env from filling them in.
 for _key in ("GEMINI_API_KEY", "GMAIL_ADDRESS", "GMAIL_APP_PASSWORD", "NOTIFY_EMAIL_TO"):
     os.environ[_key] = ""
