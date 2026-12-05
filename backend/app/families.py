@@ -1,32 +1,67 @@
-"""Which of your role families (and so which resume) a job belongs to, from what the job title says it IS.
+"""Which of your role families (and so which resume) a job belongs to.
 
-The matcher (Gemini or keywords) picks a family too, but it leaned on your ranking and put the Agentic AI resume
-on plain AI/ML, software and security internships. A title that clearly names the role wins over that guess;
-a vague title ("Intern", "Member of Technical Staff") keeps the matcher's choice.
+Three steps, most reliable first:
+1. The title, when it clearly names the role. The job's function wins over a word in its product: "Product Design
+   Intern for AI Agents Platform" is a design role, not an agentic-AI one.
+2. The job description, for vague titles ("Member of Technical Staff", "Consultant Intern", "Engineer, DDEG"):
+   the family whose skills it asks for most.
+3. The matcher's (Gemini's) guess, except Agentic AI: Gemini leaned on your ranking and gave the Agentic AI resume
+   to plain ML, software and design jobs (2026-11-30). It's only used when the title or description is about agents.
 """
 
 from __future__ import annotations
 
 import re
 
-# First match wins: the most specific roles come first.
+AGENTIC = "agentic_ai_engineer"
+
+# First match wins: the job's function first (design, product, data), then agents, then the AI / software roles.
 TITLE_RULES: list[tuple[str, re.Pattern[str]]] = [
-    ("agentic_ai_engineer", re.compile(r"\bagents?\b|\bagentic\b|multi-agent", re.I)),
-    ("ui_ux_designer", re.compile(r"\bui\s*/?\s*ux\b|\bux\b|user experience|product design(er)?\b|interaction design", re.I)),
-    ("graphic_designer", re.compile(r"graphic|visual design|motion design|brand design|illustrat", re.I)),
+    ("ui_ux_designer", re.compile(r"\bui\s*/?\s*ux\b|\bux\b|user experience|product design(er)?\b|interaction design|"
+                                  r"\bui designer|web design(er)?\b", re.I)),
+    ("graphic_designer", re.compile(r"graphic|visual design|motion design|brand design|illustrat|video edit", re.I)),
     ("product_executive", re.compile(r"\bproduct (manager|management|executive|analyst|owner|intern|associate)|"
                                      r"associate product|\bapm\b", re.I)),
+    (AGENTIC, re.compile(r"\bagents?\b|\bagentic\b|multi-agent", re.I)),
     ("data_scientist", re.compile(r"data scien|data analy|analytics|business analyst|\bbi\b|business intelligence", re.I)),
     ("ai_ml_engineer", re.compile(r"\bai\s*(/|&|and)\s*ml\b|\bml\s*(/|&|and)\s*ai\b", re.I)),  # "AI/ML Engineer"
     ("ml_engineer", re.compile(r"machine learning|\bml\b|\bmlops\b|computer vision|deep learning", re.I)),
     ("ai_engineer", re.compile(r"\bai engineer|applied ai|gen ?ai|generative ai|\bllm|\bai developer|ai application|"
                                r"ai product engineer|prompt engineer", re.I)),
     ("ai_ml_engineer", re.compile(r"\bai\b|artificial intelligence|machine learning|\bml\b|deep learning|\bnlp\b|"
-                                  r"ai\s*/\s*ml|research (intern|engineer|scientist)", re.I)),
+                                  r"research (intern|engineer|scientist)|"
+                                  r"applied scien|perception|robotics", re.I)),
     ("full_stack_developer", re.compile(r"full[- ]?stack|front[- ]?end|web develop|\breact\b|\bmern\b", re.I)),
-    ("software_engineer", re.compile(r"software|\bsde\b|\bswe\b|back[- ]?end|developer|programmer|security engineer|"
+    ("software_engineer", re.compile(r"software|(python|java|c\+\+|golang|backend|application|app) develop|\bsde\b|\bswe\b|back[- ]?end|developer|programmer|security engineer|"
                                      r"engineering intern|new grad|platform engineer|forward deployed", re.I)),
 ]
+
+# What each family's job descriptions ask for (counted in the description; a few hits decide a vague title)
+TEXT_SIGNALS: dict[str, re.Pattern[str]] = {
+    AGENTIC: re.compile(r"\bai agents?\b|\bagentic\b|multi-agent|langgraph|crewai|autogen|tool[- ]calling|"
+                        r"function[- ]calling|\bmcp\b|autonomous agents?|agent (framework|workflow)s?", re.I),
+    "ai_engineer": re.compile(r"\bllms?\b|large language model|gen(erative)? ?ai|\brag\b|retrieval[- ]augmented|prompt|"
+                              r"\bgpt|openai|anthropic|embeddings?|vector (db|database|search)|langchain|hugging ?face", re.I),
+    "ml_engineer": re.compile(r"machine learning|deep learning|pytorch|tensorflow|keras|model training|computer vision|"
+                              r"\bmlops\b|neural network|scikit|\bcnn\b|transformer models?", re.I),
+    "ai_ml_engineer": re.compile(r"artificial intelligence|\bai/ml\b|\bml/ai\b|\bnlp\b|natural language", re.I),
+    "data_scientist": re.compile(r"data analy|analytics|statistic|tableau|power ?bi|dashboards?|\bsql\b|excel|"
+                                 r"a/b test|data visuali[sz]ation|pandas", re.I),
+    "software_engineer": re.compile(r"software engineer|back[- ]?end|\bjava\b|\bc\+\+|golang|\bgo\b|distributed systems|"
+                                    r"microservices|\bapis?\b|data structures|algorithms|system design|kubernetes|"
+                                    r"\bcloud\b|devops|linux", re.I),
+    "full_stack_developer": re.compile(r"full[- ]?stack|front[- ]?end|\breact\b|next\.?js|node\.?js|javascript|"
+                                       r"typescript|\bhtml\b|\bcss\b|web (app|application|development)", re.I),
+    "ui_ux_designer": re.compile(r"\bfigma\b|\bux\b|user experience|wireframe|prototyp|user research|"
+                                 r"interaction design|design systems?", re.I),
+    "graphic_designer": re.compile(r"photoshop|illustrator|graphic design|branding|after effects|visual design|"
+                                   r"social media (creatives|posts)|canva", re.I),
+    "product_executive": re.compile(r"product manag|roadmap|\bprd\b|go-to-market|product strategy|user stories", re.I),
+}
+# when two families tie on the description: the more general resume (never Agentic AI by default)
+TIE_ORDER = ["ai_ml_engineer", "software_engineer", "ml_engineer", "ai_engineer", "data_scientist",
+             "full_stack_developer", AGENTIC, "ui_ux_designer", "graphic_designer", "product_executive"]
+MIN_HITS = 3
 
 
 def family_from_title(title: str, families: list[str]) -> str | None:
@@ -37,8 +72,38 @@ def family_from_title(title: str, families: list[str]) -> str | None:
     return None
 
 
-def refine(title: str, guessed: str | None, families: list[str]) -> str | None:
-    """The matcher's family, unless the title clearly names another one you have. "none" stays none."""
+def family_from_text(text: str, families: list[str]) -> str | None:
+    """The family a job description asks for most (at least MIN_HITS mentions); None when it doesn't say."""
+    if not text:
+        return None
+    scores = {k: min(len(rx.findall(text)), 15) for k, rx in TEXT_SIGNALS.items() if k in families}
+    if "ai_ml_engineer" in scores:  # AI/ML covers both: it collects the ML and LLM signals too, at a discount
+        scores["ai_ml_engineer"] += (scores.get("ml_engineer", 0) + scores.get("ai_engineer", 0)) // 2
+    best = max(scores.values(), default=0)
+    if best < MIN_HITS:
+        return None
+    tops = [k for k, v in scores.items() if v == best]
+    return min(tops, key=lambda k: TIE_ORDER.index(k) if k in TIE_ORDER else 99)
+
+
+def about_agents(title: str, description: str) -> bool:
+    return bool(re.search(r"\bagents?\b|\bagentic\b", title or "", re.I)) or \
+        len(TEXT_SIGNALS[AGENTIC].findall(description or "")) >= 2
+
+
+def refine(title: str, guessed: str | None, families: list[str], description: str = "") -> str | None:
+    """Title first, then the description, then the matcher's guess (Agentic AI only when it's about agents).
+    The matcher's "none" (not a role for you) stays none."""
     if guessed is None:
         return None
-    return family_from_title(title, families) or guessed
+    by_title = family_from_title(title, families)
+    if by_title:
+        return by_title
+    by_text = family_from_text(f"{title}\n{description or ''}", families)
+    if by_text:
+        return by_text
+    if guessed == AGENTIC and not about_agents(title, description):
+        for fallback in ("ai_ml_engineer", "software_engineer"):
+            if fallback in families:
+                return fallback
+    return guessed

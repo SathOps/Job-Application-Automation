@@ -2,6 +2,7 @@
 
 import pytest
 
+from app import families
 from app.families import family_from_title, refine
 
 ALL = ["agentic_ai_engineer", "ai_engineer", "ai_ml_engineer", "software_engineer", "ml_engineer", "data_scientist",
@@ -36,7 +37,42 @@ def test_title_names_the_family(title, family):
 
 
 def test_vague_titles_keep_the_matchers_choice():
-    assert refine("Member of Technical Staff, Intern", "agentic_ai_engineer", ALL) == "agentic_ai_engineer"
+    assert refine("Member of Technical Staff, Intern", "ml_engineer", ALL) == "ml_engineer"
+    # except Agentic AI with nothing about agents in the title or description (2026-11-30)
+    assert refine("Member of Technical Staff, Intern", "agentic_ai_engineer", ALL) == "ai_ml_engineer"
+    assert refine("Member of Technical Staff, Intern", "agentic_ai_engineer", ALL,
+                  "You'll build AI agents with tool calling for our agentic platform.") == "agentic_ai_engineer"
     assert refine("AI/ML Research Intern", "agentic_ai_engineer", ALL) == "ai_ml_engineer"
     assert refine("Software Engineering Intern", None, ALL) is None          # "not a fit" stays not a fit
     assert family_from_title("ML Engineer", ["ai_ml_engineer"]) == "ai_ml_engineer"  # only families you have
+
+
+KEYS = ["agentic_ai_engineer", "ai_engineer", "ai_ml_engineer", "software_engineer", "ml_engineer", "data_scientist",
+        "full_stack_developer", "graphic_designer", "ui_ux_designer", "product_executive"]
+
+
+@pytest.mark.parametrize(("title", "description", "want"), [
+    # the job's function beats a word in its product
+    ("Product Design Intern for AI and Human Agents Platform", "", "ui_ux_designer"),
+    ("AI Film Maker/Video Editor- Full Time Intern", "", "graphic_designer"),
+    ("Software Engineer - Platforms & Productivity", "", "software_engineer"),
+    ("Machine Learning Internship", "", "ml_engineer"),
+    ("AI Engineer", "", "ai_engineer"),
+    ("Python Development Intern", "", "software_engineer"),
+    ("Applied Scientist Intern", "", "ai_ml_engineer"),
+    ("AI Agent Development Intern", "", "agentic_ai_engineer"),
+    # vague titles: the description decides
+    ("Member of Technical Staff, Intern", "We build LLM products: RAG pipelines, prompt design, embeddings, GPT-4 "
+     "evaluation and generative AI features.", "ai_engineer"),
+    ("Consultant Intern", "Build dashboards in Power BI and Tableau, SQL queries, statistics and analytics reports.",
+     "data_scientist"),
+    ("Engineer", "Design AI agents with LangGraph, tool calling and multi-agent workflows; MCP servers.", "agentic_ai_engineer"),
+    # vague title, nothing in the description: Gemini's Agentic guess isn't trusted without agents
+    ("Join our Internship Community", "", "ai_ml_engineer"),
+])
+def test_resume_family_from_title_then_description(title, description, want):
+    assert families.refine(title, "agentic_ai_engineer", KEYS, description) == want
+
+
+def test_not_a_role_for_you_stays_none():
+    assert families.refine("Sales Executive", None, KEYS, "cold calling") is None
