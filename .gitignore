@@ -26,3 +26,5 @@ frontend/dist/
 data/browser-profile/
 data/screenshots/
 data/logs/
+# extension field reports (local only)
+data/debug/
