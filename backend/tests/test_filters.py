@@ -34,6 +34,8 @@ from app.models import JobType
     ("Product Management - Lending | Experience : 4 -8 yrs", "Needs 4+ years of experience"),
     ("Business Analytics | Experience: 5-7 yrs", "Needs 5+ years of experience"),
     ("Software Engineer (0-1 years)", None),
+    ("Referral- Dummy ID", "Not a real opening"),
+    ("Test job - do not apply", "Not a real opening"),
 ])
 def test_title(profile, title, skip):
     assert filters.check_title(title, profile) == skip
