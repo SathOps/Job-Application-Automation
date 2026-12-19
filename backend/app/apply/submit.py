@@ -4,6 +4,7 @@ It submits only when ALL of these hold, otherwise the filled form stays open in 
 - the site needs no account (Greenhouse company career pages), so there's nothing to get banned;
 - every answer came from your profile or your saved answers: nothing written or chosen by the AI;
 - nothing required is missing and your resume is attached;
+- no answer claims a visa, residence or degree you don't have (doubtful());
 - no CAPTCHA is showing (they're never solved or worked around: you handle those).
 After clicking it waits for the site's "application received" page; anything else (an error, a CAPTCHA that
 appears after the click, no confirmation) leaves the tab open for you. Turn it off with
@@ -19,7 +20,7 @@ from app.apply import platforms
 
 AUTO_SOURCES = ("greenhouse",)  # no account involved; Lever and Ashby reject automated browsers (spam flags,
 # CAPTCHAs), so their jobs go through the extension in your own Chrome
-TRUSTED = {"profile", "answer_bank", "resume", "skipped"}  # where an answer may come from for auto-submit
+TRUSTED = {"profile", "answer_bank", "tracker", "resume", "skipped"}  # tracker: "applied here before?"; where an answer may come from for auto-submit
 
 # The form's own submit button, per site (the generic one last)
 SUBMIT_BUTTONS = {
@@ -40,7 +41,41 @@ def enabled(settings_submitting: str | None) -> bool:
     return (settings_submitting or "never").strip().lower() in ("safe", "auto", "auto_safe")
 
 
-def why_not(source: str, rows: list[dict], resume: str | None) -> str | None:
+# The last check before a form is sent without you: a "yes" that claims a status, home or degree you don't have
+# (rehearsals on 2026-12-19 found several). Wrong or not, such a form waits for you instead.
+HOME = re.compile(r"hyderabad|telangana|\bindia\b", re.I)
+STATUS = re.compile(r"\bcitizen|permanent[\w .]{0,12} residen|green card|\bu\.?s\.? person|(authori[sz]ed|authori[sz]ation|right|"
+                    r"eligible|permitted|legally able) to (legally )?work|legally work|work(ing)? (permit|visa)|"
+                    r"(hold|have|possess) (a |an |any )?[\w ]{0,20}visa|study authori[sz]ation", re.I)
+NEEDS = re.compile(r"\b(require|need)\w*\b(?!.{0,60}\bwithout\b)", re.I)
+LIVES = re.compile(r"\b(do|are) you (currently |presently |already )?(live|living|reside|residing|based|located)\b|"
+                   r"\b(currently|presently|already) (live|living|reside|residing|based|located)\b", re.I)
+WOULD_MOVE = re.compile(r"relocat|willing|open to|\bmove\b|commut", re.I)
+WHICH_HOME = re.compile(r"(state|province|country|region|city)\b.{0,50}\b(reside|live|located|based)|"
+                        r"(reside|live|located|based)\b.{0,30}\b(state|province|country|region|city)", re.I)
+HIGHER = re.compile(r"\bmaster|\bph\.?d\b|doctora|\bgraduate (program|school|degree)", re.I)
+WORDS = re.compile(r"^\W*(what|when|which|where|why|how (many|much|long)|please (list|describe|explain|provide))\b", re.I)
+
+
+def doubtful(label: str, value, kind: str, in_india: bool) -> bool:  # noqa: ANN001
+    """Whether an answer looks untrue for you: not a verdict, a reason to let you look first."""
+    said, q = str(value or "").strip(), re.sub(r"\s+", " ", label or "")
+    yes = bool(re.match(r"yes\b|checked$|i am\b(?! not)", said, re.I))
+    home = bool(HOME.search(q)) or (in_india and not re.search(r"\bu\.?s\.?\b|united states|\bu\.?k\.?\b|canada|europe", q, re.I))
+    if yes and STATUS.search(q) and not NEEDS.search(q) and not home:
+        return True
+    if yes and LIVES.search(q) and not WOULD_MOVE.search(q) and not HOME.search(q):
+        return True
+    if yes and HIGHER.search(q) and not re.search(r"bachelor|undergrad|b\.?tech|prefer|require", q, re.I):
+        return True
+    if WHICH_HOME.search(q) and not yes and said and not HOME.search(said) and not re.match(
+            r"(no|none|not|n/?a|other|hyderabad)\b", said, re.I) and not WOULD_MOVE.search(q) and not STATUS.search(q) \
+            and not re.search(r"this (role|job|position)|appl", q, re.I):
+        return True
+    return kind in ("text", "textarea") and bool(WORDS.search(q)) and said.lower() in ("yes", "no", "checked")
+
+
+def why_not(source: str, rows: list[dict], resume: str | None, *, in_india: bool = False) -> str | None:
     """Why this filled form must NOT be auto-submitted (None when it's safe to)."""
     if source not in AUTO_SOURCES:
         return f"{source.title()} is submitted by you in your own Chrome (it needs your account or refuses automated browsers)"
@@ -54,6 +89,9 @@ def why_not(source: str, rows: list[dict], resume: str | None) -> str | None:
     odd = [r["label"] for r in rows if r.get("value") and r.get("source") not in TRUSTED]
     if odd:
         return "Some answers didn't come from your profile: check them and submit"
+    check = [r["label"] for r in rows if doubtful(r["label"], r.get("value"), r.get("kind") or "", in_india)]
+    if check:
+        return f"Check your answer to \"{check[0].strip()[:110]}\" first"
     return None
 
 

@@ -174,3 +174,30 @@ def test_a_security_code_step_after_submit_is_reported(browser):
     ok, what = autosubmit.submit(page, "greenhouse", wait_seconds=3)
     assert not ok and "security code" in what
     page.close()
+
+
+@pytest.mark.parametrize(("label", "value", "india", "held"), [
+    ("Are you legally authorized to work in Hong Kong or currently hold a student visa?", "Yes", False, True),
+    ("Are you legally authorized to work in the country where this job is located?", "Yes", False, True),
+    ("Are you legally authorized to work in the country where this job is located?", "Yes", True, False),
+    ("Are you legally authorized to work in the US?", "Yes", True, True),
+    ("Are you able to legally work in Thailand without visa sponsorship?", "Yes", False, True),
+    ("Will you now or in the future require sponsorship to be authorized to work in the US?", "Yes", False, False),
+    ("Do you require work authorization?", "Yes", False, False),
+    ("Are you a permanent US resident?", "Yes", False, True),
+    ("Are you a permanent US resident?", "No", False, False),
+    ("Can you confirm that you currently reside in the Greater Montreal Area?", "Yes", False, True),
+    ("Are you currently based in Bangalore or open to relocate?", "Yes", True, False),
+    ("Do you live in Hyderabad?", "Yes", True, False),
+    ("Which U.S. State or Canadian Province do you reside in?", "Texas", False, True),
+    ("Which U.S. State or Canadian Province do you reside in?", "None", False, False),
+    ("Please choose the country in which you are located.", "India - Bangalore Region", True, False),
+    ("Are you currently enrolled in a Graduate program in the U.S?", "Yes", False, True),
+    ("Are you currently pursuing a Bachelor's or Master's degree?", "Yes", False, False),
+    ("What is your current visa status?", "Yes", False, True),
+    ("Are you currently enrolled in a degree program?", "Yes", False, False),
+])
+def test_a_claim_you_cant_make_is_never_sent_for_you(label, value, india, held):
+    rows = [dict(ROW), dict(ROW, label=label, value=value, kind="text" if label.startswith("What is") else "combobox")]
+    reason = autosubmit.why_not("greenhouse", rows, "/r.pdf", in_india=india)
+    assert bool(reason) == held and (not held or label[:30] in reason)
