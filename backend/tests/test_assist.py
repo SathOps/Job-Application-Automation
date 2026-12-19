@@ -159,13 +159,20 @@ def test_page_script_never_submits():
     code = re.sub(r"//.*", "", src)  # ignore comments
     assert ".submit(" not in code and "requestSubmit" not in code
     # keys: ArrowDown / Escape to open and close lists; Enter only as Workday's search-box key, in searchNow()
-    assert set(re.findall(r'key:\s*"([^"]+)"', code)) <= {"ArrowDown", "Escape", "Enter"}
+    # "Unidentified" names no key at all: it only wakes Lever's location search
+    assert set(re.findall(r'key:\s*"([^"]+)"', code)) <= {"ArrowDown", "Escape", "Enter", "Unidentified"}
     search_now = code[code.index("function searchNow"):code.index("async function fillCombobox")]
     assert "if (!WORKDAY" in search_now and code.count('"Enter"') == search_now.count('"Enter"')
     # the only things it ever clicks: the field itself (checkbox/combobox), a radio/checkbox option, a dropdown option,
     # and Workday's "Add" / "Add Another" section buttons (btn), found only by that exact text
-    assert set(re.findall(r"(\w+)\.click\(\)", code)) <= {"el", "opt", "pick", "btn"}
+    assert set(re.findall(r"(\w+)\.click\(\)", code)) <= {"el", "opt", "pick", "btn", "country"}
+    # "country" is an entry of the open dropdown itself (a list that asks for the country first), nothing else
+    assert code.count("country.click()") == 1 and "const country = !pick && via && opts.find(" in code
     assert "/^add( another)?$/i.test(txt(el))" in code and code.count("btn.click()") == 1
+    # Ashby's answer buttons: only a pair that reads exactly "Yes" and "No", never a button with any other words
+    assert "bs.length === 2" in code and "/^yes$/i.test(txt(bs[0])) && /^no$/i.test(txt(bs[1]))" in code
+    # mouse-downs go to a dropdown's own box, and to a place in Lever's suggestion list
+    assert code.count('"mousedown", {') == 2 and "pick.matches(LEVER_PLACE)) pick.dispatchEvent" in code
     assert "pick = opts" in code and 'deepAll(document, \'[role="option"]\')' in code
 
 

@@ -1,7 +1,7 @@
 // Runs inside the job page (only when you click "Fill this page" in the extension popup).
 // Reads the form, fills fields you're given answers for, and highlights the ones that need you.
 // Deliberately has no code that submits a form or clicks a submit/next button. The only buttons it presses are
-// dropdowns and Workday's "Add" / "Add Another" (to make room for your jobs, degree and languages); the only Enter
+// dropdowns, Ashby's Yes / No answer buttons and Workday's "Add" / "Add Another" (to make room for your jobs, degree and languages); the only Enter
 // it sends is a synthetic one in a Workday search box, which runs that box's search and can't submit anything.
 (() => {
   if (window.__jobAppFill) return;
@@ -14,10 +14,32 @@
   };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const WORKDAY = /myworkdayjobs|workday/i.test(location.hostname);
+  // Keka (Indian companies' careers pages). Its job / education rows are named "ExperienceDetails[0].companyName".
+  const KEKA = /\.keka\.com$/i.test(location.hostname) || !!document.querySelector("#jobApplicationForm #imgCaptcha");
+  const kekaRow = (el) => KEKA ? /^(Experience|Education)Details\[(\d+)\]\.(\w+)/.exec(el.name || "") : null;
+  const kekaDate = (el) => KEKA && el.tagName === "INPUT" && /dateOf/i.test(el.name || "");
+  // its boxes: "April 2026" in the rows, DD-MM-YYYY for a date of birth
+  const kekaDateValue = (el, v) => {
+    const m = /^(\d\d)\/(\d{4})$/.exec(v);
+    if (m && kekaRow(el)) return new Date(Number(m[2]), Number(m[1]) - 1, 1).toLocaleString("en-US", { month: "long" }) + ` ${m[2]}`;
+    return v.replace(/^(\d\d)\/(\d\d)\/(\d{4})$/, "$1-$2-$3").replace(/^(\d{4})-(\d\d)-(\d\d)$/, "$3-$2-$1");
+  };
   // Workday's dropdowns are buttons ("Select One") that open a list
   const DROP_BUTTONS = 'button[aria-haspopup="listbox"]';
   const isDropButton = (el) => el.tagName === "BUTTON" && el.getAttribute("aria-haspopup") === "listbox";
   const buttonChoice = (el) => { const t = txt(el); return /^(select one|select|choose)$/i.test(t) ? "" : t; };
+  // Ashby asks Yes / No questions with two buttons (and a hidden tick box behind them): one question, two options.
+  // Only a box with exactly a "Yes" and a "No" that are pressed or not counts, never any other button.
+  const YES_NO_BOX = '[class*="yesno" i]';
+  const yesNoButtons = (box) => {
+    const bs = [...box.querySelectorAll("button[aria-pressed]")];
+    return bs.length === 2 && box.querySelectorAll("button").length === 2 && /^yes$/i.test(txt(bs[0])) && /^no$/i.test(txt(bs[1])) ? bs : [];
+  };
+  const yesNoBox = (el) => el.parentElement?.closest(YES_NO_BOX) || null;  // from the parent: the buttons' own class says "yesno" too
+  const isYesNo = (el) => el.tagName === "BUTTON" && el.hasAttribute("aria-pressed") && !!yesNoBox(el);
+  const isOn = (el) => isYesNo(el) ? el.getAttribute("aria-pressed") === "true" : !!el.checked;
+  // Ashby's date box (a calendar opens under it): takes MM/DD/YYYY
+  const isPickDate = (el) => el.tagName === "INPUT" && !!el.closest(".react-datepicker__input-container");
   // Workday dates: separate Month / Day / Year boxes under one "From" / "To" label
   // what an empty date box shows as its own value on some sites ("MM", "YYYY"): not an answer
   const PLACEHOLDER_VALUE = /^\s*(mm|dd|yyyy|yy|m|d|y|mm\/yyyy|mm\/dd\/yyyy|dd\/mm\/yyyy)\s*$/i;
@@ -73,7 +95,12 @@
   // The heading of the block a field sits in ("Previous Education 2", "Class 12 details"), so repeated blocks with
   // the same labels (Year Of Passing, Percentage) can be told apart. Only used to recognise the block, never filled.
   function sectionOf(el) {
-    const controls = "input, select, textarea";
+    const row = kekaRow(el);
+    if (row) return `${row[1] === "Experience" ? "Work Experience" : "Education"} ${Number(row[2]) + 1}`;
+    const controls = `input, select, textarea, ${DROP_BUTTONS}`;  // another question is never this one's heading
+    // Ashby's education history: School / Degree / Start Date … of one entry belong together
+    const edu = el.closest(".ashby-application-form-input-education-entry");
+    if (edu) return `Education ${deepAll(document, ".ashby-application-form-input-education-entry").indexOf(edu) + 1}`;
     // Workday: each added block is a group labelled by its numbered heading ("Work Experience 2")
     for (let g = el.closest('[role="group"][aria-labelledby]'); g; g = g.parentElement?.closest('[role="group"][aria-labelledby]')) {
       const t = g.getAttribute("aria-labelledby").split(/\s+/).map((i) => txt(document.getElementById(i))).join(" ").trim();
@@ -128,6 +155,13 @@
         document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
       if (l && txt(l)) return txt(l);
     }
+    // a label that names the box around the control (Ashby's Start Date: a Month and a Year list in one named box)
+    for (let n = el.parentElement, d = 0; n && d < 4; d++, n = n.parentElement) {
+      const l = n.id && scope(el).querySelector(`label[for="${CSS.escape(n.id)}"]`);
+      if (!l || l.contains(el) || !txt(l)) continue;
+      const unit = el.tagName === "SELECT" && /^\W*(month|year|day)\b/i.exec(el.options[0]?.text || "");
+      return unit ? `${txt(l).replace(/[*✱]\s*$/, "").trim()} ${unit[1][0].toUpperCase()}${unit[1].slice(1).toLowerCase()}` : txt(l);
+    }
     const lb = el.getAttribute("aria-labelledby");
     if (lb) {
       const r = scope(el);
@@ -140,13 +174,56 @@
     const hl = hostAttr(el, "label") || hostAttr(el, "splarialabel") || hostAttr(el, "arialabel");
     if (hl) return hl;
     const wrap = el.closest("label");
-    if (wrap && txt(wrap)) return txt(wrap);
+    if (wrap && txt(wrap)) {
+      const own = wrap.querySelector(".application-label");  // Lever: the question, without its list of options
+      if (own && !own.contains(el) && txt(own)) return txt(own);
+      if (el.tagName !== "SELECT") return txt(wrap);
+      const copy = wrap.cloneNode(true);
+      copy.querySelectorAll("select, ul, script, style").forEach((x) => x.remove());
+      const t = (copy.textContent || "").replace(/\s+/g, " ").trim();
+      if (t) return t;
+    }
     const box = questionBox(el);
     if (box) {
       const l = box.querySelector(".application-label, label, legend, .text, [class*='label']");
       if (l && txt(l)) return txt(l);
     }
     return el.placeholder || el.name || "";
+  }
+
+  // A dropdown button's question. Workday's "Application Questions" put the question in rich text above the button,
+  // not in a <label>, and the button only calls itself "Select One Required" (Micron, 2026-12-19): then the text of
+  // the smallest box around this one control is its question, or the text right before that box.
+  const dropName = (t) => (t || "").replace(/(\s*(select one|required|\*))+\s*$/i, "").trim();
+  function dropLabel(el) {
+    const own = dropName(labelFor(el));
+    if (own && !/^(select|choose|search)$/i.test(own)) return own;
+    const others = (n) => [...n.querySelectorAll(`input, textarea, select, ${DROP_BUTTONS}`)]
+      .some((c) => c !== el && !el.contains(c) && visible(c));
+    const words = (n) => {
+      const w = document.createTreeWalker(n, NodeFilter.SHOW_TEXT);
+      const out = [];
+      for (let t = w.nextNode(); t; t = w.nextNode()) {
+        const p = t.parentElement;
+        if (!p || el.contains(p) || p.closest('script, style, button, [role="alert"], [role="listbox"], [data-automation-id*="error" i]')) continue;
+        out.push(t.data);
+      }
+      return dropName(out.join(" ").replace(/\s+/g, " ").trim());
+    };
+    for (let node = el, d = 0; node.parentElement && d < 10; d++, node = node.parentElement) {
+      const up = node.parentElement;
+      if (others(up) || up === document.body) {  // other questions start here: only what stands right before this one
+        for (let sib = node.previousElementSibling; sib; sib = sib.previousElementSibling) {
+          if (sib.matches("input, textarea, select, button") || others(sib)) return "";
+          const t = words(sib);
+          if (t) return t.slice(0, 1500);
+        }
+        return "";
+      }
+      const t = words(up);
+      if (t) return t.slice(0, 1500);
+    }
+    return "";
   }
 
   // A label of its own (not just its placeholder / "Search…" aria-label): a question, not a dropdown's filter box
@@ -241,8 +318,15 @@
           (el.getAttribute("aria-hidden") === "true" || (el.tabIndex === -1 && !datePart(el)) ||
            getComputedStyle(el).opacity === "0")) continue;
       if (type !== "file" && type !== "radio" && type !== "checkbox" && !visible(el)) continue;
+      if (type === "text" && el.readOnly && el.value && !kekaDate(el) && !isPickDate(el)) continue;  // a fixed word ("Years", "INR")
       if (type === "radio" || type === "checkbox") {
-        const gk = el.name || el.closest("fieldset")?.id || mark(el);
+        const yn = type === "checkbox" && el.closest(YES_NO_BOX);
+        if (yn && yesNoButtons(yn).length) continue;  // the tick box behind Yes / No buttons: read below
+        // Ashby's "select all that apply" names each box after its own option: the set around them is the question
+        const set = type === "checkbox" ? el.closest("fieldset") : null;
+        const all = set ? [...set.querySelectorAll('input[type="checkbox"]')] : [];
+        const gk = all.length > 1 && all.every((c) => c.name && norm(c.name) === norm(optionLabel(c))) ? `set:${mark(set)}`
+          : el.name || el.closest("fieldset")?.id || mark(el);
         (groups[gk] = groups[gk] || []).push(el);
         continue;
       }
@@ -250,6 +334,9 @@
       // one box for a whole date ("MM/YYYY"): tell the app the format it wants
       const fmt = (el.placeholder || "").trim();
       if (type !== "file" && /^(mm|dd|yyyy|yy)([\/.\-](mm|dd|yyyy|yy))+$/i.test(fmt) && !label.includes(fmt)) label = `${label} (${fmt})`;
+      const row = kekaRow(el);
+      if (row && /^dateOf/.test(row[3])) label = /joining/i.test(row[3]) ? "From (MM/YYYY)" : "To (MM/YYYY)";
+      if (KEKA && /^workExperience\./.test(el.name || "")) label = `Total work experience (${el.name.split(".")[1]})${isRequired(el, label) ? " *" : ""}`;
       if (type === "file") {
         // Greenhouse's newer form labels both upload boxes "Attach": the box's id / name / own heading says which
         const which = `${el.id} ${el.name} ${el.getAttribute("aria-label") || ""} ${el.getAttribute("aria-labelledby") || ""} ` +
@@ -264,7 +351,8 @@
       out.push({
         key: mark(el), label, name: el.name || null, id: el.id || null,
         kind: combo ? "combobox" : el.tagName === "SELECT" ? "select"
-          : el.tagName === "TEXTAREA" ? "textarea" : type,
+          : el.tagName === "TEXTAREA" ? "textarea" : isPickDate(el) ? "date"
+          : /\.amount$/i.test(el.name || "") ? "number" : type,  // an amount box takes digits only
         required: isRequired(el, label),
         options: el.tagName === "SELECT"
           ? [...el.options].map((o) => o.text.trim()).filter((t) => t && !/^(select|choose|please select|--)/i.test(t)) : [],
@@ -279,18 +367,32 @@
     }
     for (const el of deepAll(root, DROP_BUTTONS)) {
       if (!visible(el) || el.closest('[role="listbox"], [role="menu"]')) continue;
-      const label = labelFor(el).replace(/\s*(select one|required|\*)+\s*$/gi, "").trim();
+      const label = dropLabel(el);
       if (!label) continue;
       const current = buttonChoice(el);
       out.push({
-        key: mark(el), label, name: null, id: el.id || null, kind: "combobox", required: isRequired(el, labelFor(el)),
+        key: mark(el), label, name: null, id: el.id || null, kind: "combobox",
+        required: isRequired(el, labelFor(el)) || /\brequired\s*$/i.test(el.getAttribute("aria-label") || ""),
         options: [], maxlength: null, section: sectionOf(el), current: current.slice(0, 200), filled: !!current,
+      });
+    }
+    for (const box of deepAll(root, YES_NO_BOX)) {
+      const bs = yesNoButtons(box);
+      if (!bs.length || !visible(box)) continue;
+      const label = groupLabel(bs[0]);
+      if (!label) continue;
+      out.push({
+        key: mark(bs[0]), label, name: null, id: null, kind: "radio", required: isRequired(bs[0], label),
+        options: bs.map(txt), option_keys: bs.map(mark), maxlength: null, section: sectionOf(box),
+        current: bs.filter(isOn).map(txt).join(""), filled: bs.some(isOn),
       });
     }
     for (const els of Object.values(groups)) {
       const first = els[0];
       const single = els.length === 1 && first.type === "checkbox";
-      const label = single ? optionLabel(first) : groupLabel(first);
+      // a lone box with no words of its own (Ashby): the question above it is what you'd be agreeing to
+      const words = single ? optionLabel(first) : "";
+      const label = single && words && words !== first.value ? words : groupLabel(first) || words;
       out.push({
         key: mark(first), label, name: first.name || null, id: first.id || null,
         kind: single ? "checkbox" : first.type === "radio" ? "radio" : "checkbox_group",
@@ -368,12 +470,27 @@
     if (blur) el.dispatchEvent(new Event("blur", { bubbles: true, composed: true }));
   }
 
+  // Put text in a box the way typing does: enter it, change it, leave it. Workday saves a box only when you leave it
+  // (focusout); without that it showed the text but still said "required and must have a value" (2026-12-19).
+  function typeText(el, value) {
+    el.focus();
+    el.dispatchEvent(new FocusEvent("focusin", { bubbles: true, composed: true }));
+    if (el.value === value) setNative(el, "", false);  // shown but never taken: the site must see a change
+    setNative(el, value, false);
+  }
+  function leaveBox(el) {
+    el.dispatchEvent(new Event("blur", { bubbles: true, composed: true }));
+    el.dispatchEvent(new FocusEvent("focusout", { bubbles: true, composed: true }));
+    if (el.getRootNode().activeElement === el) el.blur();
+  }
+
   const norm = (s) => (s || "").toLowerCase().replace(/[^a-z0-9+]+/g, " ").trim();
 
   // what a list shows when it has nothing to pick yet ("No Items." until you search)
   const EMPTY_LIST = /^(no items|no results|no options|no matches|nothing found|no data)\b/i;
   // dropdown entries on sites that don't mark them role="option" (react-select, plain autocomplete lists)
-  const LOOSE_OPTIONS = '[id*="-option-"], [class*="__option"], [role="listbox"] li, ' +
+  const LEVER_PLACE = ".dropdown-results .dropdown-location";  // Lever's "Current location" suggestions
+  const LOOSE_OPTIONS = `${LEVER_PLACE}, ` + '[id*="-option-"], [class*="__option"], [role="listbox"] li, ' +
     'ul[class*="suggest" i] li, ul[class*="autocomplete" i] li, ul[class*="results" i] li';
 
   // The options of the list that belongs to THIS field. Another dropdown left open further down the
@@ -417,7 +534,8 @@
 
   function bestOption(opts, wants) {
     for (const w of wants) {
-      const pick = opts.find((o) => norm(txt(o)) === w) || opts.find((o) => norm(txt(o)).startsWith(w)) ||
+      const pick = opts.find((o) => norm(txt(o)) === w) ||
+        opts.find((o) => norm(txt(o)).startsWith(w.length < 4 ? `${w} ` : w)) ||  // "No" is not "Not declared"
         opts.find((o) => new RegExp(`(^| )${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}( |$)`).test(norm(txt(o))));
       if (pick) return pick;
     }
@@ -446,6 +564,24 @@
     }
   }
 
+  // Long lists only draw the entries in view ("State": Telangana is near the end): scroll through them.
+  // Calls look() at each stop; returns the first thing it finds.
+  async function throughList(el, look) {
+    for (let i = 0; i < 60; i++) {
+      const opts = optionsFor(el);
+      const got = look(opts);
+      if (got) return got;
+      let box = opts[0]?.parentElement;
+      while (box && !(box.scrollHeight > box.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
+      if (!box || box === document.body || box === document.documentElement) return null;
+      const before = box.scrollTop;
+      box.scrollTop = before + Math.max(30, box.clientHeight * 0.8);
+      await sleep(120);
+      if (box.scrollTop <= before) return null;  // the end
+    }
+    return null;
+  }
+
   async function fillCombobox(el, v) {
     const canType = el.tagName === "INPUT";
     if (v.multi && canType && WORKDAY) {  // a Workday search box (Skills): search each one with Enter, pick it
@@ -457,13 +593,20 @@
     if (v.type && canType) { setNative(el, v.type, false); searchNow(el); }
     let typed = v.type && canType ? norm(v.type) : "";
     const wants = (v.want || []).map(norm).filter(Boolean);
-    for (let i = 0; i < 16; i++) {
+    let via = norm(v.via);  // a list that asks for the country first ("India" > "Citizen (India)")
+    let also = canType && v.also ? v.also : "";  // a place list that only knows countries: "India" when the city finds nothing
+    for (let i = 0; i < (also ? 22 : 16); i++) {
       await sleep(250);
       let opts = optionsFor(el);
       // after typing, wait for results that match what was typed (search lists load a moment later)
       if (typed) opts = opts.filter((o) => norm(txt(o)).includes(typed.split(" ")[0]));
       if (!opts.length) {
         if (!typed && i === 1) nudgeList(el);  // a list that opens on the down-arrow key
+        if (typed && also && i === 11) {
+          typed = norm(also);
+          wants.push(typed);
+          setNative(el, also, false);
+        }
         // some dropdowns (SmartRecruiters, Workday) only list options once you type: type the first wanted answer
         if (!typed && i >= 3 && wants.length && canType) {
           const first = String(v.want[0]).split(/[ (/,]/)[0];
@@ -474,6 +617,9 @@
         continue;
       }
       let pick = bestOption(opts, wants);
+      if (!pick && isDropButton(el)) pick = await throughList(el, (o) => bestOption(o, wants));
+      const country = !pick && via && opts.find((o) => norm(txt(o)) === via);
+      if (country) { country.click(); via = ""; continue; }
       if (!pick && v.type) pick = opts.find((o) => norm(txt(o)).startsWith(typed)) || opts[0];
       if (pick) {
         pick.click();
@@ -500,7 +646,11 @@
     for (let i = 0; i < 6 && !texts.length; i++) {
       await sleep(250);
       if (i === 1 && !optionsFor(el).length) nudgeList(el);
-      texts = [...new Set(optionsFor(el).map((o) => txt(o)).filter((t) => t && t.length <= 150 && !/^select one$/i.test(t)))].slice(0, 60);
+      const all = new Set();
+      const add = (os) => { os.map((o) => txt(o)).filter((t) => t && t.length <= 150 && !/^select one$/i.test(t)).forEach((t) => all.add(t)); };
+      if (isDropButton(el)) await throughList(el, (os) => { add(os); return null; });
+      else add(optionsFor(el));
+      texts = [...all].slice(0, 100);
     }
     closeList(el);
     return texts;
@@ -541,13 +691,39 @@
     if (!want || el.tagName !== "INPUT" || !["text", "search"].includes(el.type)) return;
     const hinted = ["aria-autocomplete", "aria-haspopup", "aria-controls", "aria-expanded", "list"]
       .some((a) => el.hasAttribute(a)) || el.getAttribute("autocomplete") === "off";
-    for (let i = 0; i < (hinted ? 6 : 2); i++) {
+    // Lever's location box looks places up on a key press, and empties itself unless you choose one (Hevo, 2026-12-19)
+    const lever = el.classList.contains("location-input");
+    if (lever) {
+      for (const kind of ["keydown", "keyup"]) el.dispatchEvent(new KeyboardEvent(kind, { key: "Unidentified", bubbles: true }));
+    }
+    for (let i = 0; i < (lever ? 20 : hinted ? 6 : 2); i++) {
       await sleep(200);
       const opts = optionsFor(el).filter((o) => norm(txt(o)).includes(want.split(" ")[0]));
       if (!opts.length) continue;
-      const pick = bestOption(opts, [want]) || opts.find((o) => want.startsWith(norm(txt(o))));
-      if (pick) pick.click();
+      // "Hyderabad, India" is "Hyderabad, Telangana, IND", not "Hyderabad, Sindh, PAK": every word has to be there
+      const has = (o) => { const ws = norm(txt(o)).split(" "); return want.split(" ").every((w) => ws.some((x) => x === w || (x.length >= 3 && w.startsWith(x)))); };
+      const pick = bestOption(opts, [want]) || opts.find((o) => want.startsWith(norm(txt(o)))) || opts.find(has);
+      if (pick && pick.matches(LEVER_PLACE)) pick.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
+      else if (pick) pick.click();
       return;
+    }
+  }
+
+  // Keka reads your resume after the upload and fills the form from it: wait for that, so your answers come last
+  async function kekaParsed() {
+    const busy = () => [...document.querySelectorAll(".loading-text")].some((e) => /parsing/i.test(txt(e)) && visible(e));
+    const done = () => !!(document.querySelector('[name="resume.location"]') || {}).value;
+    for (let i = 0; i < 60 && (busy() || !done()); i++) await sleep(250);
+    await sleep(600);
+  }
+  // Its skills are added one at a time with the tick beside the box; the ones it read from your resume stay
+  function addKekaSkills(box, text) {
+    const list = box.closest("#skills-container");
+    if (!list || list.querySelectorAll('[id^="skill-"]').length) return;
+    for (const skill of text.split(/\s*,\s*/).filter(Boolean).slice(0, 12)) {
+      typeText(box, skill);
+      box.dispatchEvent(new KeyboardEvent("keyup", { key: skill.slice(-1), bubbles: true }));
+      list.querySelector("#skillCheck")?.click();
     }
   }
 
@@ -562,6 +738,7 @@
         if (a.kind === "file") {
           if (el.files?.length) { kept++; continue; }
           if (!resume || resume.name !== a.resume) continue;
+          if (KEKA && el.id !== "resume-upload") continue;  // its second upload box is for the same file
           const bytes = Uint8Array.from(atob(resume.b64), (c) => c.charCodeAt(0));
           const dt = new DataTransfer();
           dt.items.add(new File([bytes], resume.name, { type: "application/pdf" }));
@@ -569,17 +746,25 @@
           el.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
           el.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
           filled++;
+          if (KEKA) await kekaParsed();
         } else if (a.kind === "checkbox") {
           // only ever ticks: a box you (or the site) already ticked is never unticked (an "optional, leave it" answer
           // once unticked Unstop's consent box)
           if (a.value && !el.checked) el.click();
+          if (!el.checked) {  // left empty on purpose: not marked as filled
+            if (el.id === "candidateConsent") {  // Keka's privacy consent: Apply stays grey until you tick it yourself
+              el.style.outline = "2px solid #f59e0b";
+              el.title = "Yours to tick: read it, then press Apply";
+            }
+            continue;
+          }
           filled++;
         } else if (a.kind === "radio" || a.kind === "checkbox_group") {
           if (f.filled) { kept++; continue; }
           const wanted = Array.isArray(a.value) ? a.value : [a.value];
           (f.option_keys || []).forEach((k, i) => {
             const opt = byKey(k);
-            if (opt && wanted.includes(f.options[i]) && !opt.checked) opt.click();
+            if (opt && wanted.includes(f.options[i]) && !isOn(opt)) opt.click();
           });
           filled++;
         } else if (a.kind === "select") {
@@ -591,7 +776,10 @@
           (await fillCombobox(el, a.value)) ? filled++ : failed.push(a.key);
         } else {
           if (f.filled && datePart(el)) { await commitDate(el); kept++; continue; }  // taken but still flagged: click it
-          if (f.filled) { kept++; continue; }   // keep what the site pre-filled from your profile
+          if (f.filled) {  // keep what the site pre-filled from your profile
+            if (WORKDAY && el.getAttribute("aria-invalid") === "true") { typeText(el, el.value); leaveBox(el); }
+            kept++; continue;
+          }
           let v = String(a.value ?? "");
           if (f.maxlength && v.length > f.maxlength) v = v.slice(0, f.maxlength);
           if (datePart(el) || /^(mm|dd|yyyy)([\/.\-](mm|dd|yyyy))+$/i.test((el.placeholder || "").trim())) {
@@ -601,15 +789,45 @@
             el.title = "Filled by Job Applications";
             continue;
           }
-          setNative(el, v, false);
+          if (KEKA && el.id === "skills") { addKekaSkills(el, v); filled++; continue; }
+          if (isPickDate(el)) v = v.replace(/^(\d{4})-(\d\d)-(\d\d)$/, "$2/$3/$1");
+          if (kekaDate(el)) {
+            typeText(el, kekaDateValue(el, v));
+            el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true }));
+            leaveBox(el);
+            const cal = document.getElementById("ui-datepicker-div");
+            if (cal) cal.style.display = "none";  // its calendar covers the next question (it opens again on a click)
+            el.style.outline = "2px solid #22c55e";
+            el.title = "Filled by Job Applications";
+            filled++;
+            continue;
+          }
+          typeText(el, v);
+          if (KEKA && /^mobilePhone\.number$/.test(el.name || "")) {  // its country code list sits beside the number
+            const code = document.getElementsByName("mobilePhone.countryCode")[0];
+            if (code && !code.value) { code.value = "+91"; code.dispatchEvent(new Event("change", { bubbles: true })); }
+          }
+          if (isPickDate(el)) {  // close its calendar, so it can't cover the next question
+            await sleep(100);
+            el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true, composed: true }));
+          }
           await pickSuggestion(el, v);
-          el.dispatchEvent(new Event("blur", { bubbles: true, composed: true }));
+          leaveBox(el);
+          await sleep(30);
+          if (v && !el.value.trim()) { failed.push(a.key); continue; }  // the site emptied it again: it's yours
           filled++;
         }
         el.style.outline = a.source === "ai" ? "2px solid #8b5cf6" : "2px solid #22c55e";
         el.title = a.source === "ai" ? "Written by AI from your profile: check it" : "Filled by Job Applications";
       } catch (e) {
         failed.push(a.key);
+      }
+    }
+    // Typing a Year can empty the Month beside it (Micron, 2026-12-18): type again whatever Workday didn't keep
+    for (let round = 0; round < 2; round++) {
+      for (const a of answers) {
+        const el = byKey(a.key);
+        if (el && a.value && datePart(el) && el.hasAttribute("role") && !answered(el)) await typeDate(el, String(a.value));
       }
     }
     // dropdowns with no usable answer: report the options they really have, so the app can choose and fill again
@@ -649,8 +867,12 @@
       const el = byKey(k.key);
       if (!el) return null;
       let value = "";
-      if (el.type === "radio" || el.type === "checkbox") {
-        const group = el.name ? deepAll(document, `input[name="${CSS.escape(el.name)}"]`) : [el];
+      if (isYesNo(el)) {
+        value = yesNoButtons(yesNoBox(el)).filter(isOn).map(txt).join("");
+      } else if (el.type === "radio" || el.type === "checkbox") {
+        const set = el.type === "checkbox" && el.name && norm(el.name) === norm(optionLabel(el)) ? el.closest("fieldset") : null;
+        const group = set ? [...set.querySelectorAll('input[type="checkbox"]')]
+          : el.name ? deepAll(document, `input[name="${CSS.escape(el.name)}"]`) : [el];
         value = group.filter((g) => g.checked).map(optionLabel).join("; ");
       } else if (el.tagName === "SELECT") {
         value = el.selectedIndex > 0 ? el.options[el.selectedIndex].text.trim() : "";
@@ -724,6 +946,12 @@
         }),
       });
       if (out.length >= 40) break;
+    }
+    for (const el of deepAll(document, DROP_BUTTONS)) {  // dropdowns outside such a box, and what's around them
+      if (out.length >= 40 || !visible(el) || buttonChoice(el) || el.closest('[data-automation-id^="formField"]')) continue;
+      const around = [];
+      for (let n = el.parentElement; n && around.length < 5; n = n.parentElement) around.push(`${n.tagName.toLowerCase()}:${n.getAttribute("data-automation-id") || ""}`);
+      out.push({ field: "dropdown", label: dropLabel(el).slice(0, 80), around, aria: (el.getAttribute("aria-label") || "").slice(0, 60) });
     }
     return out;
   }

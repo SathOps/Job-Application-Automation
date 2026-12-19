@@ -41,6 +41,46 @@ def wd_client(settings, tmp_path):
     app.state.engine.dispose()
 
 
+def _open(browser):
+    page = browser.new_page()
+    page.route(URL, lambda route: route.fulfill(status=200, content_type="text/html", body=PAGE.read_text()))
+    page.goto(URL)
+    page.add_script_tag(content=(EXT / "page.js").read_text())
+    return page
+
+
+def _fill(page, client, fields):
+    payload = [{k: f.get(k) for k in ("key", "label", "kind", "required", "id", "name", "maxlength", "section", "current")}
+               | {"options": f.get("options") or []} for f in fields]
+    res = client.post("/api/assist/answers", json={"url": URL, "page_title": "ML Intern - Acme", "fields": payload,
+                                                   "page_text": "Hyderabad, India"}).json()
+    return page.evaluate("(p) => window.__jobAppFill.fill(p)", {"answers": res["answers"], "unresolved": res["unresolved"],
+                                                                "fields": fields, "resume": None})
+
+
+def test_workday_skills_search(wd_client, browser):  # on its own: each search waits for Workday's answer
+    page = _open(browser)
+    fields = [f for f in page.evaluate("window.__jobAppFill.scan()") if f["id"] == "skills"]
+    assert _fill(page, wd_client, fields)["failed"] == 0
+    assert {"Python", "Java", "SQL"} <= set(page.locator(".chip").all_inner_texts())
+    page.close()
+
+
+def test_workday_text_is_saved_and_voluntary_questions(wd_client, browser):
+    page = _open(browser)
+    fields = [f for f in page.evaluate("window.__jobAppFill.scan()") if f["id"] in ("ctc", "race", "cit")]
+    _fill(page, wd_client, fields)
+    assert page.get_attribute("#ctc", "data-saved") == "0"   # Workday took it, not just shows it
+    assert page.inner_text("#race") == "Indian (India)"      # never "American Indian"
+    assert page.get_attribute("#cit", "data-chosen") == "Citizen (India)"
+    # shown but flagged as empty (filled before this fix): pressing Fill again makes Workday take it
+    page.evaluate("ctc.dataset.saved = ''; ctc.dataset.in = ''; ctc.setAttribute('aria-invalid', 'true')")
+    again = [f for f in page.evaluate("window.__jobAppFill.scan()") if f["id"] == "ctc"]
+    _fill(page, wd_client, again)
+    assert page.get_attribute("#ctc", "data-saved") == "0"
+    page.close()
+
+
 def test_workday_experience_and_questions_are_filled(wd_client, browser):
     page = browser.new_page()
     page.route(URL, lambda route: route.fulfill(status=200, content_type="text/html", body=PAGE.read_text()))
@@ -59,12 +99,9 @@ def test_workday_experience_and_questions_are_filled(wd_client, browser):
     assert ("Work Experience 1", "From Month") in by and ("Education 1", "To (Actual or Expected) Year") in by
     assert by[("", "Are you at least 18 years old?")]["kind"] == "combobox"
     assert by[("Education 1", "Degree")]["kind"] == "combobox"
-    payload = [{k: f.get(k) for k in ("key", "label", "kind", "required", "id", "name", "maxlength", "section", "current")}
-               | {"options": f.get("options") or []} for f in fields]
-    res = wd_client.post("/api/assist/answers", json={"url": URL, "page_title": "ML Intern - Acme", "fields": payload}).json()
-    out = page.evaluate("(p) => window.__jobAppFill.fill(p)", {"answers": res["answers"], "unresolved": res["unresolved"],
-                                                                "fields": fields, "resume": None})
-    assert out["failed"] == 0, out
+    fields = [f for f in fields if f["id"] != "skills"]  # test_workday_skills_search
+    out = _fill(page, wd_client, fields)
+    assert out["failed"] == 0, (out, [f["label"] for f in fields if f["key"] in out["failedKeys"]])
 
     v = page.input_value
     assert v("#jt-1") == "AI Intern" and v("#co-1") == "Example Labs" and v("#loc-1") == "Hyderabad, India"
@@ -85,7 +122,14 @@ def test_workday_experience_and_questions_are_filled(wd_client, browser):
     assert text("#rd-l1") == "5 - Native" and text("#rd-l2") == "3 - Advanced"  # English: the top level; Telugu Advanced
     assert v("#url-1") == "https://example.com/me"
     assert text("#q18") == "Yes" and text("#qexp") == "No" and text("#qboard") == "No"
-    assert {"Python", "Java", "SQL"} <= set(page.locator(".chip").all_inner_texts())
+    # questions written as rich text above a button that only says "Select One Required" (Micron)
+    labels = {f["id"]: f["label"] for f in fields if f["id"]}
+    assert labels["r-before"] == "Have you applied on any previous occasions for employment in any capacity with Acme?"
+    assert labels["r-plans"].startswith("Do you have any plans to join the board") and "Select One" not in labels.values()
+    assert text("#r-offer") == "Immediately after offer acceptance"
+    assert text("#r-before") == "No"  # nothing in the tracker was sent to Acme
+    assert text("#r-fired") == "No" and text("#r-plans") == "No" and text("#r-gov") == "No"
+    assert text("#state") == "Telangana"  # far down a list that only draws the rows in view
     assert page.locator("[role=listbox]").count() == 0           # no list left open
     assert page.evaluate("window.nextClicked") is False           # never presses Save and Continue
 

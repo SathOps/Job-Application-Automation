@@ -22,9 +22,9 @@ from sqlalchemy.orm import Session, selectinload
 from app import families, openness, tracker
 from app.api import get_session, get_settings
 from app.apply.answers import SENSITIVE, AnswerEngine, AnswerWriter, JobContext, never_banked
-from app.apply.fill import choose_option
+from app.apply.fill import choose_option, other_option
 from app.apply.formscan import Field, strip_noise
-from app.apply.platforms import fill_method
+from app.apply.platforms import TAB_SOURCES, apply_url, fill_method
 from app.config import Settings
 from app.filters import INDIA
 from app.matcher import gemini_settings
@@ -32,7 +32,7 @@ from app.models import AppSetting, AppStatus, Application, Job, JobStatus, utcno
 from app.profile import Profile, load_profile_with_raw
 
 router = APIRouter(prefix="/api/assist")
-EXTENSION_VERSION = "0.1.0"
+EXTENSION_VERSION = "0.3.0"
 
 
 # ----------------------------------------------------------------------------- page ↔ application matching
@@ -74,6 +74,10 @@ def page_ids(url: str) -> dict[str, str]:
         m = re.match(r"/([\w.-]+)/([0-9a-f-]{36})", path)
         if m:
             out["ashby"] = f"{m.group(1)}:{m.group(2)}"
+    elif host.endswith(".keka.com"):
+        m = re.match(r"/careers/(?:applyjob|jobdetails)/(\d+)", path)
+        if m:
+            out["keka"] = f"{host.removesuffix('.keka.com')}:{m.group(1)}"
     elif host.endswith("smartrecruiters.com"):
         m = re.match(r"/([\w.-]+)/(\d{6,})", path)
         if m:
@@ -116,9 +120,17 @@ def _norm(url: str) -> str:
     return (u.netloc.lower().removeprefix("www.") + u.path.rstrip("/")).lower()
 
 
+# what an unlabelled control calls itself: logging it as a question would share one answer between unrelated ones
+NOT_A_QUESTION = re.compile(r"^\W*(select( one)?|choose|search|required|on|yes|no)?\W*$", re.I)
+
+
+def _norm_text(s: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", (s or "").lower()).strip()
+
+
 def find_job(session: Session, url: str, page_title: str = "") -> Job | None:
     ids = page_ids(url)
-    for source in ("linkedin", "wellfound", "unstop", "greenhouse", "lever", "ashby", "smartrecruiters", "workday"):
+    for source in ("linkedin", "wellfound", "unstop", "greenhouse", "lever", "ashby", "keka", "smartrecruiters", "workday"):
         if source in ids:
             job = session.scalar(select(Job).where(Job.source == source, Job.external_id == ids[source]))
             if job:
@@ -284,6 +296,9 @@ def answers(body: AnswersIn, request: Request, session: Session = Depends(get_se
     engine = AnswerEngine(profile, raw, session, ctx, _writer(request, raw, session))
     resume = _resume_for(profile, raw, job, body.page_title)
     out, unresolved = [], []
+    for x in body.fields:  # Workday shows a question right above its own box: that's the question, not a heading
+        if x.section and _norm_text(x.section) == _norm_text(x.label):
+            x.section = ""
     engine.see([Field(key=x.key, label=x.label, kind=x.kind, section=x.section, value=x.current) for x in body.fields])
     for fin in body.fields:
         f = Field(key=fin.key, label=fin.label, kind=fin.kind, required=fin.required, id=fin.id, name=fin.name,
@@ -307,7 +322,7 @@ def answers(body: AnswersIn, request: Request, session: Session = Depends(get_se
         if f.kind in ("select", "radio") and f.options:
             pick = choose_option(f.options, value)
             if pick is None and ans.source != "ai":  # the profile's answer isn't among these options
-                alt = engine.ai_choose(f)
+                alt = engine.other_choice(f, ans)
                 pick, ans = (choose_option(f.options, alt.value), alt) if alt else (None, ans)
             if pick is None:
                 unresolved.append({"key": f.key, "label": f.clean_label, "required": f.required})
@@ -325,12 +340,17 @@ def answers(body: AnswersIn, request: Request, session: Session = Depends(get_se
             multi = isinstance(value, dict) and bool(value.get("multi"))
             wants = (value.get("want") or [value.get("type")]) if isinstance(value, dict) else \
                 value if isinstance(value, list) else [value]
+            if isinstance(value, dict) and value.get("fallback") and not multi:
+                other = other_option(f.options) if value["fallback"] == "Other" else value["fallback"]
+                wants = [*wants, *([other] if other else [])]  # your college isn't on their list: "Other"
             picks = list(dict.fromkeys(p for p in ((choose_option(f.options, w) for w in wants) if multi
                                                    else [choose_option(f.options, wants)]) if p))
             if not picks and ans.source != "ai":
-                alt = engine.ai_choose(f)
+                alt = engine.other_choice(f, ans)
                 if alt:
-                    ans, picks = alt, [p for p in (alt.value if isinstance(alt.value, list) else [alt.value]) if p]
+                    v = alt.value.get("want") if isinstance(alt.value, dict) else alt.value
+                    pick = choose_option(f.options, v or [])
+                    ans, picks = (alt, [pick]) if pick else (ans, [])
             if not picks:
                 unresolved.append({"key": f.key, "label": f.clean_label, "required": f.required})
                 continue
@@ -338,7 +358,8 @@ def answers(body: AnswersIn, request: Request, session: Session = Depends(get_se
         elif f.kind == "combobox":
             if isinstance(value, dict):
                 value = {"type": value.get("type"), "want": value.get("want") or [value.get("type")],
-                         "fallback": value.get("fallback"), "multi": bool(value.get("multi"))}
+                         "fallback": value.get("fallback"), "multi": bool(value.get("multi")), "via": value.get("via"),
+                         "also": value.get("also")}
             else:
                 value = {"type": None, "want": value if isinstance(value, list) else [value], "fallback": None}
         elif isinstance(value, list):
@@ -349,8 +370,9 @@ def answers(body: AnswersIn, request: Request, session: Session = Depends(get_se
 
     if app and unresolved:
         for u in unresolved:
-            if u["label"] and not never_banked(u["label"]):
-                tracker.record_question(session, u["label"], application=app)
+            if u["label"] and not never_banked(u["label"]) and not NOT_A_QUESTION.match(u["label"]):
+                opts = next((x.options for x in body.fields if x.key == u["key"]), None)
+                tracker.ask(session, u["label"], options=opts, application=app)
     return {
         "application_id": app.id if app else None,
         "job": {"company": job.company, "title": job.title} if job else None,
@@ -401,7 +423,7 @@ def submitted(body: SubmittedIn, session: Session = Depends(get_session),
         if job is None:
             host = urlparse(body.url).netloc.lower().removeprefix("www.")
             source = next((s for s in ("linkedin", "internshala", "wellfound", "unstop", "naukri", "greenhouse", "lever",
-                                       "ashby", "workday", "smartrecruiters") if s in host), "other")
+                                       "ashby", "keka", "workday", "smartrecruiters") if s in host), "other")
             title = (body.page_title or "Application").strip()[:300]
             job, _ = tracker.upsert_job(session, source=source, external_id=None, url=body.url, company=host,
                                         title=title, status=JobStatus.MATCHED)
@@ -432,26 +454,27 @@ def debug_report(body: dict, settings: Settings = Depends(get_settings)) -> dict
     return {"ok": True, "fields": len(entry["fields"])}
 
 
-@router.get("/next")
-def next_job(session: Session = Depends(get_session), settings: Settings = Depends(get_settings),
-             skip: str = "") -> dict:
-    """The best queued job to apply to with the extension, respecting your per-site daily limits."""
-    profile, raw = load_profile_with_raw(settings.profile_path)
-    limits = daily_limits(raw)
-    done = submitted_today(session)
-    full = {s for s, n in limits.items() if n and done.get(s, 0) >= n}
+def _waiting(session: Session, profile: Profile, raw: dict, skip: str, sources: tuple[str, ...] | None = None,
+             limit: int = 1) -> tuple[list[Application], int]:
+    """The best queued jobs you apply to in your own Chrome, within your daily limits: (the first few, how many wait)."""
+    limits, done = daily_limits(raw), submitted_today(session)
     skip_ids = {int(x) for x in skip.split(",") if x.isdigit()}
     apps = session.scalars(
         select(Application).join(Application.job).options(selectinload(Application.job))
         .where(Application.status == AppStatus.QUEUED).order_by(Job.priority.desc().nulls_last(), Application.id)
     ).all()
-    waiting = [a for a in apps if fill_method(a.job) == "extension" and a.id not in skip_ids]
+    waiting = [a for a in apps if fill_method(a.job) == "extension" and a.id not in skip_ids
+               and (sources is None or a.job.source in sources)]
+    out: list[Application] = []
+    room = {s: n - done.get(s, 0) for s, n in limits.items() if n}
     checks = 0
     for a in waiting:
-        if a.job.source in full:
+        if len(out) >= limit:
+            break
+        if room.get(a.job.source, 1) <= 0:
             continue
         # never suggest a posting that closed or only takes people living elsewhere (a few live checks at most)
-        if checks < 5:
+        if checks < 4 + limit:
             checks += 1
             try:
                 openness.sweep(session, profile, app_ids=[a.id], pause=0)
@@ -459,10 +482,37 @@ def next_job(session: Session = Depends(get_session), settings: Settings = Depen
                 session.rollback()
             if a.status != AppStatus.QUEUED:
                 continue
+        if a.job.source in room:
+            room[a.job.source] -= 1
+        out.append(a)
+    return out, len(waiting)
+
+
+@router.get("/next")
+def next_job(session: Session = Depends(get_session), settings: Settings = Depends(get_settings),
+             skip: str = "") -> dict:
+    """The best queued job to apply to with the extension, respecting your per-site daily limits."""
+    profile, raw = load_profile_with_raw(settings.profile_path)
+    base = {"today": submitted_today(session), "limits": daily_limits(raw)}
+    found, n = _waiting(session, profile, raw, skip)
+    if found:
+        a = found[0]
         return {"application_id": a.id, "url": a.job.url, "company": a.job.company, "title": a.job.title,
-                "source": a.job.source, "remaining": len(waiting), "today": done, "limits": limits}
-    return {"application_id": None, "remaining": len(waiting), "today": done, "limits": limits,
-            "reason": "Daily limits reached for every site with jobs waiting" if waiting else "Nothing waiting"}
+                "source": a.job.source, "remaining": n, **base}
+    return {"application_id": None, "remaining": n, **base,
+            "reason": "Daily limits reached for every site with jobs waiting" if n else "Nothing waiting"}
+
+
+@router.get("/batch")
+def batch(session: Session = Depends(get_session), settings: Settings = Depends(get_settings),
+          skip: str = "", n: int = 5) -> dict:
+    """The next few application forms that need no account (Lever, Ashby, Keka), for the extension to open and fill in
+    your own Chrome. It only fills: you check each tab and press Submit."""
+    profile, raw = load_profile_with_raw(settings.profile_path)
+    found, waiting = _waiting(session, profile, raw, skip, TAB_SOURCES, max(1, min(n, 10)))
+    return {"waiting": waiting, "jobs": [
+        {"application_id": a.id, "url": apply_url(a.job) or a.job.url, "company": a.job.company, "title": a.job.title,
+         "source": a.job.source} for a in found]}
 
 
 @router.get("/status")

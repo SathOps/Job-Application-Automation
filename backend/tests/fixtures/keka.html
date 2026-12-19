@@ -1,0 +1,32 @@
+<!doctype html><html><head><title>Acme - Apply for this job</title></head><body>
+<form id="jobApplicationForm" onsubmit="event.preventDefault()">
+<h3>Apply for this job</h3>
+<div class="form-group"><label for="firstName">First Name *</label><input id="firstName" name="firstName" required></div>
+<div class="form-group"><label>Mobile Phone *</label><div>
+  <select name="mobilePhone.countryCode" tabindex="-1" aria-hidden="true"><option></option><option value="+1">+1</option><option value="+91">+91</option></select>
+  <input id="phone" name="mobilePhone.number" required></div></div>
+<div class="form-group"><label for="dateOfBirth">Date of Birth *</label><input id="dateOfBirth" name="standardFields.dateOfBirth.answer" type="text" readonly required></div>
+<div class="form-group"><label>Experience *</label><div>
+  <input type="text" name="workExperience.years" id="workExperience.years" required><input type="text" value="Years" readonly>
+  <select name="workExperience.months" required><option value="0">0</option><option>1</option></select><input type="text" value="Months" readonly></div></div>
+<div class="form-group"><label>Expected Salary *</label><div><input type="text" value="INR" readonly>
+  <input type="text" id="expectedSalary.amount" name="expectedSalary.amount" required></div></div>
+<div class="form-group"><label for="availability">Available To Join (in days) *</label><input id="availability" type="number" name="availability" required></div>
+<div class="form-group"><label for="locationPreference">Preferred Location</label><select id="locationPreference" name="standardFields.locationPreference.answer">
+  <option disabled selected value="">Select an option</option><option value="Surat">Surat</option></select></div>
+<h4>Experience Details</h4>
+<div><label for="companyName_0">Company Name</label><input id="companyName_0" name="ExperienceDetails[0].companyName"></div>
+<div><label for="experienceDateOfJoining_0">Date of Joining</label><input id="experienceDateOfJoining_0" name="ExperienceDetails[0].dateOfJoining" readonly></div>
+<h4>Education Details</h4>
+<div><label for="degree_0">Course</label><input id="degree_0" name="EducationDetails[0].degree"></div>
+<div><label for="dateOfCompletion_0">End of Course</label><input id="dateOfCompletion_0" name="EducationDetails[0].dateOfCompletion" readonly></div>
+<div class="form-group"><label for="skills">Skills *</label><div id="skills-container"><div id="skills-list"></div>
+  <div><input type="text" id="skills" required></div><span id="skillCheck">ok</span></div></div>
+<div><input type="checkbox" id="candidateConsent" name="candidateConsent"><label for="candidateConsent">By applying, you hereby accept the data processing terms under the Privacy Policy and give consent to processing of the data as part of this job application.</label></div>
+<img id="imgCaptcha" alt=""><input id="captcha" name="captcha" placeholder="Captcha">
+<button id="jobApplicationSubmitButton" type="submit" disabled>Apply Now</button>
+</form>
+<script>
+skillCheck.onclick = () => { const d = document.createElement("div"); d.id = "skill-" + skills.value; d.textContent = skills.value;
+  document.getElementById("skills-list").append(d); skills.value = ""; };
+</script></body></html>

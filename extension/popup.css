@@ -26,3 +26,4 @@ button:disabled { opacity: .5; cursor: default; }
 .ok { color: var(--good); } .warn { color: var(--warn); } .bad { color: var(--bad); }
 footer { display: flex; justify-content: space-between; align-items: center; }
 a { color: var(--accent); text-decoration: none; }
+.card button { margin: 3px 0 6px; }

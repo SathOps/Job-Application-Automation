@@ -1,0 +1,19 @@
+<!doctype html><html><head><title>Acme - ML Intern</title></head><body><form id="application-form">
+<!-- Lever (Hevo, 2026-12-19): the location is looked up on a key press, taken on mouse-down, and emptied when you leave
+     the box without choosing one; its lists sit inside the question's own label. -->
+<ul><li class="application-question"><label><div class="application-label">Full name <span class="required">✱</span></div><div class="application-field"><input type="text" name="name" required></div></label></li>
+<li class="application-question"><label><div class="application-label">Current location </div><div class="application-field"><input class="location-input" id="location-input" type="text" name="location"><input id="selected-location" type="hidden" name="selectedLocation">
+  <div class="dropdown-container" style="display:none"><div class="dropdown-results"></div></div></div></label></li>
+<li class="application-question"><label><div class="application-label">What gender do you identify as?</div><div class="application-field"><select name="g"><option>Select...</option><option>Female</option><option>Male</option></select></div></label></li>
+<li class="application-question"><label>What is your location?<div class="application-field"><select name="c"><option>Select...</option><option>Afghanistan</option><option>India</option></select></div></label></li></ul>
+<button type="submit">Submit application</button></form>
+<script>
+const box = document.getElementById("location-input"), list = document.querySelector(".dropdown-container"), res = document.querySelector(".dropdown-results");
+box.addEventListener("keydown", () => setTimeout(() => {
+  res.innerHTML = ""; list.style.display = "block";
+  ["Hyderabad, Telangana, IND", "Hyderabad, Sindh, PAK"].forEach((n) => { const d = document.createElement("div"); d.className = "dropdown-location"; d.textContent = n; res.append(d); });
+}, 150));
+document.addEventListener("mousedown", (e) => { if (!e.target.matches(".dropdown-location")) return;
+  box.value = e.target.textContent; document.getElementById("selected-location").value = e.target.textContent; list.style.display = "none"; });
+box.addEventListener("blur", () => { if (list.style.display !== "none") { box.value = ""; list.style.display = "none"; } });
+</script></body></html>

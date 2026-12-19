@@ -1,0 +1,43 @@
+<!doctype html><html><head><title>ML Intern @ Acme</title></head><body>
+<!-- The way Ashby builds its forms (2026-12-19): Yes / No buttons with a hidden tick box, "select all" boxes each named
+     after their own option, a calendar date box, an education entry, lone agreements, a university list. -->
+<div class="_fieldEntry_1 ashby-application-form-field-entry"><label class="_required_1 ashby-application-form-question-title" for="n">Name</label><input id="n" type="text"></div>
+<div class="_fieldEntry_1"><label class="_required_1 ashby-application-form-question-title" for="auth">Are you authorized to work lawfully in the United States?</label>
+  <div class="_yesno_1 ashby-application-form-input-yesno"><button class="ashby-application-form-input-yesno-option" aria-pressed="false">Yes</button><button class="ashby-application-form-input-yesno-option" aria-pressed="false">No</button><input type="checkbox" tabindex="-1" name="auth"></div></div>
+<div class="_fieldEntry_1"><label class="_required_1 ashby-application-form-question-title" for="intern">Are you currently pursuing a Bachelor’s, Master’s, or PhD in Computer Science?</label>
+  <div class="_yesno_1 ashby-application-form-input-yesno"><button aria-pressed="false">Yes</button><button aria-pressed="false">No</button><input type="checkbox" tabindex="-1" name="intern"></div></div>
+<div class="_yesno_trap"><button aria-pressed="false" id="trap">Submit</button><button aria-pressed="false">No</button></div>
+<fieldset class="_fieldEntry_1" id="degree"><label class="_required_1 ashby-application-form-question-title" for="deg">Degree Type</label>
+  <div><input type="checkbox" id="d0" name="Undergraduate/Bachelors"><label for="d0">Undergraduate/Bachelors</label></div>
+  <div><input type="checkbox" id="d1" name="Master's"><label for="d1">Master's</label></div>
+  <div><input type="checkbox" id="d2" name="Other"><label for="d2">Other</label></div></fieldset>
+<fieldset class="_fieldEntry_1" id="hear"><label class="ashby-application-form-question-title" for="h">How did you hear about this opportunity? (select all that apply)</label>
+  <div><input type="checkbox" id="h0" name="LinkedIn"><label for="h0">LinkedIn</label></div>
+  <div><input type="checkbox" id="h1" name="Company Website"><label for="h1">Company Website</label></div>
+  <div><input type="checkbox" id="h2" name="Other"><label for="h2">Other</label></div></fieldset>
+<div class="_fieldEntry_1"><label class="ashby-application-form-question-title" for="start">When can you start a new role?</label>
+  <div class="react-datepicker__input-container"><input id="startbox" type="text" placeholder="Pick date..."></div></div>
+<div class="_fieldEntry_1"><label class="_required_1 ashby-application-form-question-title" for="edu">School</label>
+  <div class="ashby-application-form-input-education-entry"><div><span>Education</span><button disabled>Delete</button></div>
+    <div><label for="e-degree">Degree</label><input id="e-degree" type="text"></div>
+    <div><label for="e-start">Start Date</label><div id="e-start"><div><select id="sm"><option>Month...</option><option>May</option><option>August</option></select></div><div><select id="sy"><option>Year...</option><option>2023</option><option>2024</option><option>2027</option></select></div></div></div></div></div>
+<fieldset class="_fieldEntry_1"><label class="_required_1 ashby-application-form-question-title" for="pp">By submitting, I acknowledge my personal data will be processed in accordance with the Privacy Policy.</label>
+  <div><span><input type="checkbox" id="pp0" name=""></span><label for="pp0"></label></div></fieldset>
+<fieldset class="_fieldEntry_1"><label class="_required_1 ashby-application-form-question-title" for="arb">I acknowledge that I have read the Arbitration Agreement.</label>
+  <div><span><input type="checkbox" id="arb0" name=""></span><label for="arb0"></label></div></fieldset>
+<div class="_fieldEntry_1"><label class="_required_1 ashby-application-form-question-title" for="uni">What University do you currently attend?</label>
+  <div style="position:relative"><input id="uni" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-controls="unis" placeholder="Start typing..."><div id="unis" role="listbox" hidden></div></div></div>
+<script>
+document.querySelectorAll(".ashby-application-form-input-yesno").forEach((box) => box.querySelectorAll("button").forEach((b) =>
+  b.addEventListener("click", () => box.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b))))));
+document.getElementById("trap").addEventListener("click", () => { document.title = "SUBMITTED"; });
+const names = ["Queen Mary University of London", "University of Oxford", "Other"], uni = document.getElementById("uni"), unis = document.getElementById("unis");
+const draw = () => {
+  unis.innerHTML = ""; unis.hidden = false;
+  names.filter((n) => n.toLowerCase().includes(uni.value.toLowerCase())).forEach((n) => {
+    const o = document.createElement("div"); o.setAttribute("role", "option"); o.textContent = n;
+    o.addEventListener("click", () => { uni.value = n; unis.hidden = true; }); unis.append(o); });
+};
+uni.addEventListener("click", draw); uni.addEventListener("input", draw);
+uni.addEventListener("keydown", (e) => { if (e.key === "Escape") unis.hidden = true; });
+</script></body></html>

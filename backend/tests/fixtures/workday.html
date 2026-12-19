@@ -26,6 +26,16 @@
     <button type="button" id="qexp" aria-haspopup="listbox" data-options="Yes|No">Select One</button></div>
   <div data-automation-id="formField-qboard"><label for="qboard">Are you currently serving on the board of directors of any for-profit company?<abbr>*</abbr></label>
     <button type="button" id="qboard" aria-haspopup="listbox" data-options="Yes|No">Select One</button></div>
+  <!-- Micron's questions (2026-12-19): the question is rich text, the button only says "Select One Required" -->
+  <div id="rich"></div>
+  <div data-automation-id="formField-ctc"><label for="ctc">What is your current CTC (Cost to Company)?<abbr>*</abbr></label>
+    <textarea id="ctc"></textarea></div>
+  <div data-automation-id="formField-race"><label for="race">Please enter Race/Ethnicity:</label>
+    <button type="button" id="race" aria-haspopup="listbox" data-options="American Indian (United States)|Chinese (Singapore)|Indian (India)|Indian (Singapore)|Not Declared (India)">Select One</button></div>
+  <div data-automation-id="formField-cit"><label for="cit">Please select your citizenship status: (Note: In the dropdown, please select the country of the position you are applying for to provide your citizenship status in that country)</label>
+    <input id="cit" placeholder="Search" data-automation-id="searchBox"></div>
+  <div data-automation-id="formField-state"><label for="state">State<abbr>*</abbr></label>
+    <button type="button" id="state" aria-haspopup="listbox" aria-label="State Select One Required" data-long="1" data-options="Andhra Pradesh|Assam|Bihar|Goa|Gujarat|Haryana|Karnataka|Kerala|Maharashtra|Manipur|Odisha|Punjab|Rajasthan|Sikkim|Tamil Nadu|Telangana|Tripura|West Bengal">Select One</button></div>
   <button type="button" data-automation-id="bottom-navigation-next-button" id="next" onclick="window.nextClicked = true">Save and Continue</button>
 </div>
 <script>
@@ -75,19 +85,46 @@ for (const k of Object.keys(blocks)) {
     e.target.textContent = "Add Another";
   });
 }
+const RICH = [
+  ["r-offer", "When would you be available if an offer was accepted?", "Immediately after offer acceptance|Within 1 month|More than 1 month"],
+  ["r-before", "Have you applied on any previous occasions for employment in any capacity with Acme?", "Yes|No"],
+  ["r-fired", "Have you ever been terminated or asked to resign by any former employer for the following reasons:</p><ul><li>Violation of company policy</li><li>Misconduct</li></ul><p>", "Yes|No"],
+  ["r-plans", "Do you have any plans to join the board of directors of a for-profit company prior to starting a job with Acme?", "Yes|No"],
+  ["r-gov", "In the last 5 years, have you been an employee of a U.S. federal, state, or local government?", "Yes|No"],
+];
+document.getElementById("rich").innerHTML = RICH.map(([id, q, opts], i) => {
+  const text = `<div data-automation-id="richText"><p><b>${q}</b></p></div><abbr>*</abbr>`;
+  const b = `<div><div><button type="button" id="${id}" aria-haspopup="listbox" aria-label=" Select One Required" data-options="${opts}">Select One</button>` +
+    `<input type="text" style="width:0;height:0;padding:0;border:0;display:inline"></div></div>`;
+  // some tenants wrap both in a fieldset, some just put the text before the dropdown
+  return i % 2 ? `<div>${text}</div>${b}` : `<div data-automation-id="formField-x${i}"><fieldset><legend>${text}</legend>${b}</fieldset></div>`;
+}).join("");
+// a long list only draws the rows in view
+function longList(ul, items, row) {
+  ul.style.height = "96px"; ul.style.overflowY = "auto";
+  const draw = () => {
+    const at = Math.floor(ul.scrollTop / 24);
+    ul.replaceChildren();
+    const pad = (n) => { const d = document.createElement("div"); d.style.height = `${n * 24}px`; ul.appendChild(d); };
+    const shown = items.slice(at, at + 5);
+    pad(at); shown.forEach((t) => { const li = row(t); li.style.height = "24px"; li.style.padding = "0"; ul.appendChild(li); }); pad(Math.max(0, items.length - at - shown.length));
+  };
+  draw(); ul.addEventListener("scroll", draw);
+}
 function openList(anchor, items, onPick) {
   document.querySelectorAll("[role=listbox]").forEach((l) => l.remove());
   const r = anchor.getBoundingClientRect();
   const ul = document.createElement("ul");
   ul.setAttribute("role", "listbox");
   ul.style.left = `${r.left + window.scrollX}px`; ul.style.top = `${r.bottom + window.scrollY + 2}px`;
-  for (const t of items) {
+  const row = (t) => {
     const li = document.createElement("li");
     li.setAttribute("role", "option"); li.innerHTML = `<div>${t}</div>`;
     li.addEventListener("click", () => { onPick(t); ul.remove(); anchor.setAttribute("aria-expanded", "false"); });
-    ul.appendChild(li);
-  }
+    return li;
+  };
   document.body.appendChild(ul);
+  if (anchor.dataset.long) longList(ul, items, row); else items.forEach((t) => ul.appendChild(row(t)));
   anchor.setAttribute("aria-expanded", "true");
 }
 document.addEventListener("click", (e) => {
@@ -104,6 +141,10 @@ document.addEventListener("keydown", (e) => {
     const max = el.getAttribute("aria-label") === "Month" ? 2 : 4;
     const typed = ((el.dataset.typed || "") + e.key).slice(-max);
     el.dataset.typed = typed;
+    // like Micron's form (2026-12-18): the first time a Year is typed, the Month beside it is emptied
+    const month = el.getAttribute("aria-label") === "Year" && !el.dataset.yearTyped && el.parentElement.querySelector("[aria-label=Month]");
+    if (month) { month.value = ""; month.dataset.typed = ""; month.setAttribute("aria-valuenow", ""); }
+    el.dataset.yearTyped = "1";
     el.value = typed;
     el.setAttribute("aria-valuenow", String(Number(typed)));
   }
@@ -121,6 +162,16 @@ document.addEventListener("click", (e) => {
     el.setAttribute("aria-invalid", "false");
   }
 }, true);
+
+// like Micron's form (2026-12-19): a text box is saved only when you enter it and then leave it
+const ctc = document.getElementById("ctc");
+ctc.addEventListener("focusin", () => { ctc.dataset.in = "1"; });
+ctc.addEventListener("focusout", () => { if (ctc.dataset.in) ctc.dataset.saved = ctc.value; });
+// a list that opens on countries, each with its own entries
+const cit = document.getElementById("cit");
+const NATIONS = { India: ["Citizen (India)", "Non-Citizen (India)"], Singapore: ["Citizen (Singapore)"] };
+cit.addEventListener("click", () => openList(cit, Object.keys(NATIONS), (c) => setTimeout(() =>
+  openList(cit, NATIONS[c], (t) => { cit.dataset.chosen = t; }), 50)));
 
 // Workday's search box: "No Items." until you press Enter; results arrive a moment later
 const skills = document.getElementById("skills");
