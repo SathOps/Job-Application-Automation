@@ -43,7 +43,7 @@ The dashboard opens by itself at **<http://localhost:8000>**. Needs `uv` and Nod
 
 | | |
 |---|---|
-| **Submits only the safe ones** | With `settings.submitting: safe`, the app submits on **Greenhouse company career pages only** (no account, so nothing to get banned), and only when every answer came from your profile or saved answers and your resume is attached. It counts it once the site confirms (or the form closes and the receipt email arrives). Forms with an AI-written answer, a CAPTCHA, a security-code step, an error or a missing answer stay open in Chrome for you. Lever and Ashby reject automated browsers, so they go through the extension. The extension never submits. `never` turns auto-submit off. |
+| **Submits only the safe ones** | With `settings.submitting: safe`, the app submits on **Greenhouse company career pages only** (no account, so nothing to get banned), and only when every answer came from your profile or saved answers and your resume is attached. It counts it once the site confirms (or the form closes and the receipt email arrives). Forms with an AI-written answer, a CAPTCHA, a security-code step, an error or a missing answer stay open in Chrome for you. Lever and Ashby reject automated browsers and Keka ends every form with a CAPTCHA, so they go through the extension. The extension never submits. `never` turns auto-submit off. |
 | **No tricks** | No anti-detection, no CAPTCHA solving, and security codes are never typed for you. The app never drives your logged-in accounts. |
 | **Truthful answers** | Sponsorship, visa, relocation and "worked here before?" answers come from `work_authorization` and your real history in `profile.yaml`, per country. |
 | **Private stays private** | Fields under `private:` in `profile.yaml` (email, phone, address, date of birth, marks, diversity answers…) are typed into forms locally and stripped from anything sent to the AI. The *Profile* page shows exactly what the AI sees. |
@@ -102,9 +102,9 @@ flowchart LR
 
 | Stage | What happens |
 |---|---|
-| **Find** | Every 6 hours: company career sites (Greenhouse, Lever, Ashby, SmartRecruiters, Workday) from `data/companies.yaml`, plus LinkedIn, Internshala, Unstop and Wellfound through their **public pages, never logged in**. Requests are few and paced, and a site that pushes back is skipped until next time. Naukri blocks this, so it isn't searched. |
+| **Find** | Every 6 hours: company career sites (Greenhouse, Lever, Ashby, Keka, SmartRecruiters, Workday) from `data/companies.yaml`, plus LinkedIn, Internshala, Unstop and Wellfound through their **public pages, never logged in**. Requests are few and paced, and a site that pushes back is skipped until next time. Naukri blocks this, so it isn't searched. |
 | **Match** | Rule filters (level, role type, location, pay, sponsorship, cities in `avoid_locations`), then Gemini scores the match. The role family, and so the resume, comes from what the job title says it is (an "ML Intern" gets the ML resume); a vague title keeps Gemini's pick. Without a key it falls back to keyword matching. |
-| **Fill** | **Greenhouse:** press *Fill forms now* and the app's own Chrome window (`data/browser-profile`) opens one tab per job. It uploads the resume first, then fills every field (see [Answers](#answers)). Each form gets a screenshot and an answer log. **Lever, Ashby, job boards, Workday, SmartRecruiters:** use the Chrome extension in your own Chrome, so the app never drives your logged-in accounts. |
+| **Fill** | **Greenhouse:** press *Fill forms now* and the app's own Chrome window (`data/browser-profile`) opens one tab per job. It uploads the resume first, then fills every field (see [Answers](#answers)). Each form gets a screenshot and an answer log. **Lever, Ashby, Keka, job boards, Workday, SmartRecruiters:** use the Chrome extension in your own Chrome, so the app never drives your logged-in accounts. |
 | **Submit** | Safe Greenhouse forms are submitted automatically (see the ground rules). For the rest you check each tab and press Submit; while the window is open, the app marks an application as applied when the site confirms it. If a site emails you a security code, it shows up in the dashboard's **Security codes** box for you to copy. |
 | **Track** | Every 30 minutes the app reads Gmail and moves applications forward. Statuses never move backwards. See [Inbox tracking](#inbox-tracking). |
 | **Notify** | Mac notifications for new jobs, forms ready, auto-submits, interviews, assessments, offers and rejections; clicking one opens that page of the dashboard (`brew install terminal-notifier`). Emails to yourself for interviews, assessments and offers only. |
@@ -203,7 +203,8 @@ which lines go on which role-family resume. Edit that file, never the PDFs.
 | | |
 |---|---|
 | **Stays awake** | `./run.sh` keeps the Mac awake while the app runs (the screen still turns off). With the lid closed it sleeps anyway unless it's on the charger with an external display, so leave the lid open. |
-| **Overnight filling** | At `settings.overnight_fill_at` (default `"05:00"`, `"off"` to stop), queued company-site forms are filled and left open for you to check and submit in the morning. Runs once a day, only up to 3 hours after that time, and only if something is queued. With the lid closed it waits until you open it (still within those 3 hours), and if Chrome freezes for 15 minutes the app closes it and leaves the rest lined up. |
+| **Applies as jobs are found** | With `settings.apply_as_found: true`, there's no set time: as soon as a search queues a Greenhouse job, the app opens its Chrome window, fills the form and submits it if it's a safe one. Those sites are checked first in every full search, and on their own every `quick_search_minutes` in between (up to `auto_apply_per_run` jobs per search). While the window is open, new jobs join it. Forms that didn't work are tried again after an hour. It waits while the lid is closed. |
+| **Overnight filling** | Instead of that, at `settings.overnight_fill_at` (default `"05:00"`, `"off"` to stop), queued company-site forms are filled and left open for you to check and submit in the morning. Runs once a day, only up to 3 hours after that time, and only if something is queued. With the lid closed it waits until you open it (still within those 3 hours), and if Chrome freezes for 15 minutes the app closes it and leaves the rest lined up. |
 | **Start at login** | `./autostart.sh on` opens a Terminal window at login that runs the app. macOS doesn't let background programs read the Desktop, so it goes through Terminal; allow Terminal's Desktop prompt once. `./autostart.sh off` undoes it, and `./autostart.sh status` checks it. |
 
 <a id="setup"></a>
@@ -224,12 +225,14 @@ You can revoke the password any time on the same page. Check frequency: `setting
 </details>
 
 <details>
-<summary><b>Chrome extension</b> (for Lever, Ashby, job boards, Workday and SmartRecruiters)</summary>
+<summary><b>Chrome extension</b> (for Lever, Ashby, Keka, job boards, Workday and SmartRecruiters)</summary>
 <br>
 
 1. In Chrome, open `chrome://extensions` and switch on **Developer mode**.
 2. **Load unpacked** → choose the `extension/` folder in this project. Pin it.
 3. Keep the app running. On a job's application page, click the extension → **Fill this page**.
+   Or click **Fill the next 5 forms** on any page: it opens waiting Lever, Ashby and Keka forms (no account needed) in tabs and
+   fills each one. You check them, solve any CAPTCHA and press Submit.
 
 | The extension… | |
 |---|---|
@@ -279,7 +282,7 @@ cd frontend && npm run dev                     # dashboard with hot reload on :5
 |---|---|---|
 | 1 | Complete | Foundation: knowledge base, tracker, dashboard |
 | 2 | Complete | Finding jobs on company career sites, rule filters, Gemini matching |
-| 3 | Complete | Filling forms in the app's Chrome (Greenhouse, Lever, Ashby) |
+| 3 | Complete | Filling forms in the app's Chrome (Greenhouse) |
 | 3b | Complete | Job boards through public pages + the Chrome extension |
 | 4 | Complete | Gmail tracking (read-only) and notifications |
 | 4b | Complete | Adding applications from your inbox, duplicates, dismissed senders |
