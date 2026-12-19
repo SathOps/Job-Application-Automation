@@ -120,9 +120,10 @@ export default function Profile() {
 
         <Card title="How it behaves">
           <dl className="-my-2.5 divide-y divide-line">
-            <Field label="Submitting">{s.submitting === "safe" ? "Automatic on Greenhouse, Lever and Ashby (no account) when every answer is from your profile or saved answers; anything with AI-written answers, a CAPTCHA or a missing answer is left open in Chrome for you" : "Never: the app fills forms in Chrome and leaves them open; you press Submit"}</Field>
-            <Field label="Fills forms on"><Chips items={["Greenhouse", "Lever", "Ashby"]} /></Field>
-            <Field label="Job boards & account sites">You apply with the Chrome extension's Fill button, in your own Chrome</Field>
+            <Field label="Submitting">{s.submitting === "safe" ? "Automatic on Greenhouse (no account) when every answer is from your profile or saved answers; anything with AI-written answers, a CAPTCHA or a missing answer is left open in Chrome for you" : "Never: the app fills forms in Chrome and leaves them open; you press Submit"}</Field>
+            <Field label="Fills on its own"><Chips items={["Greenhouse"]} /></Field>
+            <Field label="Lever, Ashby & Keka">The Chrome extension's "Fill the next 5 forms" button opens and fills them in your own Chrome; you press Submit. Lever and Ashby reject automated browsers, and Keka (Indian companies) ends every form with a CAPTCHA you type</Field>
+            <Field label="Job boards & account sites">You open the form and press the extension's "Fill this page" button, in your own Chrome</Field>
             <Field label="New questions">{s.pause_on_new_questions ? "Pause and ask you" : "Answered by the AI"}</Field>
             <Field label="Gmail tracking">{s.gmail_status_tracking ? "On (Phase 4)" : "Off"}</Field>
             <Field label="Notifications"><Chips items={s.notifications.map((n) => (n === "mac" ? "Mac" : n[0].toUpperCase() + n.slice(1)))} /></Field>

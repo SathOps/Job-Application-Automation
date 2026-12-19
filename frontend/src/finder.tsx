@@ -61,6 +61,7 @@ export function FinderBar({ compact = false }: { compact?: boolean }) {
             </p>
             <p className="line-clamp-2 text-xs text-ink-3">
               {s!.companies} company career sites · next search {until(s!.next_run_at)} · every {s!.interval_hours}h while the app is open
+              {s!.quick_minutes && ` · sites it applies to itself: every ${s!.quick_minutes < 120 ? `${Math.round(s!.quick_minutes)} min` : `${Math.round(s!.quick_minutes / 60)}h`}`}
             </p>
           </>
         ) : (

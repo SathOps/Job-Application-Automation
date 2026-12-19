@@ -35,6 +35,7 @@ export const SOURCE_LABEL: Record<string, string> = {
   greenhouse: "Greenhouse",
   lever: "Lever",
   ashby: "Ashby",
+  keka: "Keka",
   workday: "Workday",
   smartrecruiters: "SmartRecruiters",
   other: "Other site",

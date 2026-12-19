@@ -130,6 +130,7 @@ export interface ApplyStatus {
   current: ApplyRunOut | null;
   last: ApplyRunOut | null;
   batch_size: number;
+  instant: boolean;
   overnight_at: string | null;
   overnight_next: string | null;
   queued: number;
@@ -252,6 +253,7 @@ export interface DiscoveryStatus {
   last: RunOut | null;
   next_run_at: string | null;
   interval_hours: number;
+  quick_minutes: number | null;
   ai_configured: boolean;
   ai_requests_today: number;
   ai_daily_limit: number;

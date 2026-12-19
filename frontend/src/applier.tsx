@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Loader2, Moon, PenLine } from "lucide-react";
+import { AlertTriangle, Loader2, Moon, PenLine, Zap } from "lucide-react";
 import { api } from "./api";
 import { Button } from "./components";
 import { relTime } from "./lib";
@@ -59,6 +59,11 @@ export function ApplierBar() {
                 <span className="tabular">{s.queued}</span> queued · <span className="tabular">{s.ready_to_submit}</span> filled and waiting for you
                 {last && ` · last run ${relTime(last.finished_at ?? last.started_at)}: ${last.practiced} filled, ${last.submitted} submitted, ${last.paused} need you${last.failed ? `, ${last.failed} failed` : ""}`}
               </p>
+              {s.instant && (
+                <p className="mt-0.5 flex items-center gap-1 text-xs text-ink-3">
+                  <Zap className="h-3 w-3 shrink-0" aria-hidden /> Applies as soon as a job is found, at any hour while the Mac is awake.
+                </p>
+              )}
               {s.overnight_next && (
                 <p className="mt-0.5 flex items-center gap-1 text-xs text-ink-3">
                   <Moon className="h-3 w-3" aria-hidden /> Next overnight fill: {overnightLabel(s.overnight_next)}. Forms wait in Chrome for you to submit.
