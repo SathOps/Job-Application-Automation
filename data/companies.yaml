@@ -3,6 +3,7 @@
 # and add its board id. Set `enabled: false` to pause one without deleting it.
 #   greenhouse: boards.greenhouse.io/<token>      lever: jobs.lever.co/<token>
 #   ashby: jobs.ashbyhq.com/<token>               smartrecruiters: jobs.smartrecruiters.com/<token>
+#   keka: <token>.keka.com/careers
 #   workday: <tenant>.wdN.myworkdayjobs.com/<site>  -> host + site
 # Google and Apple run their own career systems with no public job list, so they aren't here yet.
 boards:
@@ -281,6 +282,111 @@ boards:
     - {name: Nova Credit, token: novacredit}
     - {name: General Proximity, token: generalproximity}
     - {name: Orbital Operations, token: orbitaloperations}
+    # hiring in India, found 2026-12-19
+    - {name: Capco, token: capco}
+    - {name: WPP Media, token: wppmedia}
+    - {name: Insurity, token: insurityindia}
+    - {name: VML/WPP Enterprise Solutions, token: vmlenterprisesolutions}
+    - {name: Castrol, token: castrol}
+    - {name: Anaplan, token: anaplan}
+    - {name: Ethos Life, token: ethoslife}
+    - {name: Fictiv, token: fictiv}
+    - {name: AlphaSense, token: alphasenseindia}
+    - {name: OLIVER - APAC, token: oliverseapac}
+    - {name: Cohere Health, token: coherehealth}
+    - {name: Valtech, token: valtech}
+    - {name: AlphaSense, token: alphasense}
+    - {name: ConnectWise, token: connectwise}
+    - {name: Tide, token: tide}
+    - {name: Celonis, token: celonis}
+    - {name: Pico, token: picoquantitativetrading}
+    - {name: ICG Medical, token: icgmedical}
+    - {name: Addepar, token: addepar1}
+    - {name: Guidepoint, token: guidepoint}
+    - {name: Third Bridge, token: thirdbridge}
+    - {name: Emergent Labs, token: emergentlabsinc}
+    - {name: Landor, token: landor}
+    - {name: Truveta, token: truveta}
+    - {name: Xometry, token: xometry}
+    - {name: Konovo, token: konovo}
+    - {name: Redwood Software, token: redwoodsoftware}
+    - {name: Spaulding Ridge, token: spauldingridge}
+    - {name: WIN Home Inspection, token: winhomeinspection}
+    - {name: DeepIntent, token: deepintent}
+    - {name: GHX, token: globalhealthcareexchangeinc}
+    - {name: OpenFX, token: openfx}
+    - {name: SpaceX, token: spacexglobal}
+    - {name: Arcana Analytics, token: arcanaanalytics}
+    - {name: Axi, token: axicorpfinancialservicesptyltd}
+    - {name: Glean, token: gleanwork}
+    - {name: NeuraFlash, token: neuraflash}
+    - {name: Cognite, token: cognite}
+    - {name: NK Securities Research, token: nksecuritiesresearch}
+    - {name: DoorDash India, token: doordashindia}
+    - {name: Skillz Inc, token: skillzinc}
+    - {name: Study.com, token: studycontractors}
+    - {name: Roboyo, token: roboyo}
+    - {name: Appian Corporation, token: appian}
+    - {name: RZR Global Inc., token: rzr}
+    - {name: Fresh Prints, token: freshprints}
+    - {name: Zinnov, token: zinnov}
+    - {name: Bluevine, token: bluevineindia}
+    - {name: Commvault, token: commvault}
+    - {name: The Knot Worldwide, token: theknotworldwide}
+    - {name: Zinnia, token: zinnia}
+    - {name: 6sense, token: 6sense}
+    - {name: Modulr, token: modulrfinance}
+    - {name: Convera, token: convera}
+    - {name: Ivanti, token: a3c41b8b71eff8c4}
+    - {name: AirTrunk, token: airtrunk}
+    - {name: Precision Medicine Group, token: precisionmedicinegroup}
+    - {name: Sauce Labs Inc., token: saucelabs}
+    - {name: ZoomRx, token: zoomrx}
+    - {name: 66degrees, token: 66degrees}
+    - {name: CommerceIQ, token: commerceiq}
+    - {name: Enterpret, token: enterpret}
+    - {name: Goken, token: gokenamericallc}
+    - {name: Yext, token: yext}
+    - {name: "Soho House & Co.", token: sohohouseco}
+    - {name: Conviva, token: conviva}
+    - {name: "Inizio Ignite | Putnam", token: putnamassociatesllc}
+    - {name: "Qube Research & Technologies", token: quberesearchandtechnologies}
+    - {name: Reltio, token: reltio}
+    - {name: Sony Music, token: sonymusicentertainment}
+    - {name: YipitData, token: yipitdata}
+    - {name: ApexIT, token: apexit}
+    - {name: Conga, token: conga}
+    - {name: FalconX, token: falconx}
+    - {name: Mitsogo Inc, token: mitsogoinc}
+    - {name: Twin Health, token: twinhealth}
+    - {name: Showpad, token: showpad}
+    - {name: Turing, token: turing}
+    - {name: Woolpert, token: woolpert}
+    - {name: ClinChoice, token: clinchoice}
+    - {name: Atari, token: atariinc}
+    - {name: Cleo, token: cleoindia}
+    - {name: Epic Kids Inc., token: epickids}
+    - {name: Jensen Hughes, token: jensenhughes}
+    - {name: Mico, token: micoworks}
+    - {name: Precision AQ, token: precisionaq}
+    - {name: project44, token: project44}
+    - {name: South Star Software Private Limited, token: southstarcareers}
+    - {name: StockX, token: stockx}
+    - {name: Sureify, token: sureify}
+    - {name: G-P, token: globalizationpartners}
+    - {name: Hear.com, token: hearcomin}
+    - {name: Instead, token: instead}
+    - {name: Iterative Health, token: iterativehealth}
+    - {name: Talkdesk, token: talkdesk2}
+    - {name: Easyship, token: easyship}
+    - {name: TRG Screen, token: trgscreen}
+    - {name: DevRev, token: devrev}
+    - {name: Episode Six, token: episodesix}
+    - {name: Episode Six US, token: episodesixlinkedin}
+    - {name: Financial Technology Partners, token: financialtechnologypartners}
+    - {name: Hootsuite, token: hootsuite}
+    - {name: Smartly, token: smartlyio}
+    - {name: XO Health Inc., token: xohealthinc}
   lever:
     - {name: Paytm, token: paytm}
     - {name: Meesho, token: meesho}
@@ -841,3 +947,156 @@ boards:
     - {name: Yahoo, host: ouryahoo.wd5.myworkdayjobs.com, site: careers}
     - {name: Sanofi, host: sanofi.wd3.myworkdayjobs.com, site: SanofiCareers}
     - {name: Home Depot, host: homedepot.wd5.myworkdayjobs.com, site: CareerDepot}
+  # Indian companies on Keka: no account needed, but each form ends with a CAPTCHA, so you press Apply (2026-12-19)
+  keka:
+    - {name: 10decoders, token: 10decoders}
+    - {name: Academian, token: academian}
+    - {name: ADscholars, token: adscholars}
+    - {name: ADSPARKX MEDIA, token: adsparkxmedia}
+    - {name: Advantum Health Private Limited, token: advantum}
+    - {name: Aiden AI, token: aidenai}
+    - {name: Akshar Foundation, token: aksharfoundation}
+    - {name: AlgoShack, token: algoshack}
+    - {name: amber, token: amberstudent}
+    - {name: Amura Marketing Technologies, token: amura}
+    - {name: Asteria Aerospace, token: asteria}
+    - {name: ATHENA INFONOMICS, token: athenainfonomics}
+    - {name: Attentive.ai, token: attentiveos}
+    - {name: Axio Biosolutions, token: axio}
+    - {name: BabyOrgano, token: babyorgano}
+    - {name: Beyond Key, token: beyondkey}
+    - {name: BIMAKAVACH, token: bimakavach}
+    - {name: Bolt.Earth, token: bolt}
+    - {name: Careers at Enpro Industries, token: enpro}
+    - {name: Clean Max Enviro Energy Solutions Private Limited, token: cleanmax}
+    - {name: Clirnet, token: clirnet}
+    - {name: CloudKaptan, token: cloudkaptan}
+    - {name: Coditude, token: coditude}
+    - {name: Conneqtion Careers, token: conneqtiongroup}
+    - {name: Conserve Solutions, token: conservetrichy}
+    - {name: ConvertCart, token: convertcart}
+    - {name: Corona Remedies, token: coronaremedies}
+    - {name: Dash Technologies INC, token: dashtech}
+    - {name: Datastraw, token: datastraw}
+    - {name: Deccan AI, token: deccanaiauto}
+    - {name: Denken Solutions India Pvt Ltd, token: denken}
+    - {name: Discover Dollar, token: discoverdollar}
+    - {name: disprz, token: disprz}
+    - {name: Dreamtime, token: dreamtime}
+    - {name: Dyad Tech, token: dyadtech}
+    - {name: E2M SOLUTIONS PRIVATE LIMITED, token: e2msolutions}
+    - {name: Ecosmob Technologies, token: ecosmob}
+    - {name: Eka.care, token: ekacare}
+    - {name: Elision Technologies Pvt.Ltd, token: elision}
+    - {name: EmbarkingOnVoyage Digital Solutions Pvt. Ltd., token: eovdigital}
+    - {name: Entropik, token: entropik}
+    - {name: Enveu, token: enveu}
+    - {name: Enzigma, token: enzigma}
+    - {name: ERBrains, token: erbrains}
+    - {name: FloBiz, token: valorem}
+    - {name: Furlenco, token: furlenco}
+    - {name: Fynd, token: fynd}
+    - {name: Gameberry Labs, token: gameberry}
+    - {name: Ginni Systems Ltd., token: ginesysone}
+    - {name: GODESI MANDI, token: godesi}
+    - {name: Greenhorn Wellness, token: eloelo}
+    - {name: HealthAsyst, token: healthasyst}
+    - {name: HUB Interior, token: hubinterior}
+    - {name: "iCreative Technologies & Aktiv Software", token: icreativeaktiv}
+    - {name: Identixweb, token: identixweb}
+    - {name: iDreamCareer, token: idreamcareer}
+    - {name: iion, token: iion}
+    - {name: Inc42 Media, token: inc42}
+    - {name: INFINITE LOCUS PRIVATE LIMITED, token: infinitelocus}
+    - {name: Infollion Research Services Ltd, token: infollion}
+    - {name: INFRA360 SOLUTIONS, token: infra360}
+    - {name: Intangles, token: intangles}
+    - {name: Inxite-out, token: inxiteout}
+    - {name: ISDM, token: isdm}
+    - {name: iTeach Schools, token: iteachschools}
+    - {name: JODO, token: jodo}
+    - {name: Jupiter Money, token: jupiter}
+    - {name: Ketto Online Ventures Pvt Ltd, token: ketto}
+    - {name: KITEMAPS AERIAL MAPPING SERVICES PRIVATE LIMITED, token: kitemaps}
+    - {name: Kotak Education Foundation, token: kef}
+    - {name: KSQUARE ENERGY, token: ksquareenergy}
+    - {name: Kuku, token: kukufm}
+    - {name: LenDenClub, token: lendenclub}
+    - {name: Lepton Software, token: leptonsoftware}
+    - {name: LIFESIGHT TECHNOLOGIES PRIVATE LIMITED, token: lifesight}
+    - {name: Loop, token: loop}
+    - {name: Lumel, token: lumel}
+    - {name: MaxIQ, token: maxiq}
+    - {name: Mensa Brands Pvt Ltd, token: mensa}
+    - {name: MERAGI EVENTS, token: meragi}
+    - {name: Mihup, token: mihup}
+    - {name: MIKO, token: rnc}
+    - {name: Minfy Technologies, token: minfy}
+    - {name: Moolya Software Testing, token: moolya}
+    - {name: Motiveminds Consulting Pvt Ltd, token: motiveminds}
+    - {name: NetCom Learning, token: netcomlearning}
+    - {name: Neutrinos, token: neutrinos}
+    - {name: Nuclei, token: nuclei}
+    - {name: Oneture Technologies, token: oneture}
+    - {name: Onsitego, token: onsitego}
+    - {name: Pennant Technologies, token: pennanttech}
+    - {name: Pramana, token: pramana}
+    - {name: Primetrace Technologies, token: primetrace}
+    - {name: PROCEDURE TECHNOLOGIES PRIVATE LIMITED, token: procedure}
+    - {name: Proclink, token: proclinkconsulting}
+    - {name: PRUDENT GLOBALTECH SOLUTIONS - PIDC Hyd, token: prudentglobaltech}
+    - {name: QualMinds Technologies, token: qualminds}
+    - {name: Remidio, token: remidio}
+    - {name: Rigi TV, token: rigi}
+    - {name: Salad Days, token: saladdays}
+    - {name: SANeForce, token: saneforce}
+    - {name: Sapcon, token: sapcon}
+    - {name: SatSure Analytics India, token: satsure}
+    - {name: Scimplify, token: scimplify}
+    - {name: SI HOUSE OF MODELS PRIVATE LIMITED, token: shopos}
+    - {name: "Sid's Farm", token: sidsfarm}
+    - {name: Signzy, token: signzy}
+    - {name: SIMPLY VYAPAR APPS PRIVATE LIMITED, token: vyaparapp}
+    - {name: SISA Information Security Pvt Ltd, token: sisainfosec}
+    - {name: SISINTY PRIVATE LIMITED, token: sisinty}
+    - {name: SMILE FOUNDATION, token: smilefoundation}
+    - {name: SNITCH, token: snitch}
+    - {name: Softobiz Technologies Pvt. Ltd., token: softobiz}
+    - {name: SoftProdigy System Solutions Pvt. Ltd., token: softprodigy}
+    - {name: Soho Dragon Solutions India Private Limited, token: sohodragon}
+    - {name: SolarSquare, token: solarsquare}
+    - {name: SPYNE, token: spyneai}
+    - {name: SS SUPPLY CHAIN SOLUTION PVT. LTD., token: 3scsolution}
+    - {name: SURVEYSPARROW PRIVATE LIMITED, token: surveysparrow}
+    - {name: Talent Formula, token: talentformula}
+    - {name: TC Global, token: tcglobal}
+    - {name: Teachmint, token: teachmint}
+    - {name: Techblocks, token: techblocks}
+    - {name: Techdome, token: techdome}
+    - {name: TESTSIGMA SOFTWARE TECHNOLOGIES PRIVATE LIMITED, token: testsigma}
+    - {name: The Apprentice Project, token: tap}
+    - {name: The Whole Truth Foods, token: thewholetruthfoods}
+    - {name: The/Nudge Institute, token: thenudge}
+    - {name: THF, token: thf}
+    - {name: Toprankers, token: toprankers}
+    - {name: Turno, token: turno}
+    - {name: TVS NEXT, token: tvsnext}
+    - {name: Uffizio, token: uffizio}
+    - {name: UltaHost, token: ultahost}
+    - {name: UNBOXROBOTICS LABS PRIVATE LIMITED, token: unboxrobotics}
+    - {name: UniAthena, token: uniathena}
+    - {name: Vecmocon Technologies, token: vecmocon}
+    - {name: Vegapay Technology Private Limited, token: vegapay}
+    - {name: VENWIZ TECHNOLOGIES PRIVATE LIMITED, token: venwiztechnologies}
+    - {name: Virohan, token: virohan}
+    - {name: Visit Health, token: getvisitapp}
+    - {name: VT NETZWELT PRIVATE LIMITED, token: vtnetzwelt}
+    - {name: Webito Infotech, token: webito}
+    - {name: Winfo Solutions, token: winfosolutions}
+    - {name: Wingify Software Pvt. Ltd., token: wingify}
+    - {name: Wishlink, token: wishlink}
+    - {name: YAL, token: echelonera}
+    - {name: Yashraj Biotechnology Limited, token: yashrajbio}
+    - {name: ZELIOT, token: zeliot}
+    - {name: Zippee, token: zippee}
+    - {name: ZoTok, token: zono}
