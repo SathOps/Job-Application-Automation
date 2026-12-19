@@ -28,6 +28,8 @@ PLATFORMS = {
     # Ashby is NOT here either (2026-11-29): its spam filter flagged a form sent from the app's automated Chrome
     # ("Your application submission was flagged as possible spam") and showed picture CAPTCHAs. Ashby jobs open in
     # your own Chrome via the extension, like Lever.
+    # Checked 2026-12-19 and NOT here, because each shows a CAPTCHA or a bot check that only you may answer: Keka (a
+    # picture of letters on every form), Zoho Recruit, Freshteam, Recruitee (hCaptcha), Workable and Rippling (Turnstile).
 }
 
 
@@ -43,7 +45,14 @@ def apply_url(job: Job) -> str | None:
         return f"https://jobs.lever.co/{token}/{jid}/apply"
     if job.source == "ashby":
         return f"https://jobs.ashbyhq.com/{token}/{jid}/application"
+    if job.source == "keka":
+        return f"https://{token}.keka.com/careers/applyjob/{jid}"
     return None
+
+
+# Forms with no account and no login that the extension can open and fill one after another in your own Chrome
+# ("Fill the next 5"). You check each one, solve any CAPTCHA and press Submit. Never sites you're logged in to.
+TAB_SOURCES = ("lever", "ashby", "keka")
 
 
 def platform_for(job: Job) -> Platform | None:

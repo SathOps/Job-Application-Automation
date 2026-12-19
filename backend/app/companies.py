@@ -11,8 +11,8 @@ import yaml
 @dataclass(frozen=True)
 class CompanyBoard:
     name: str
-    ats: str            # greenhouse | lever | ashby | smartrecruiters | workday
-    token: str = ""     # board id for greenhouse / lever / ashby / smartrecruiters
+    ats: str            # greenhouse | lever | ashby | smartrecruiters | workday | keka
+    token: str = ""     # board id for greenhouse / lever / ashby / smartrecruiters / keka
     host: str = ""      # workday only, e.g. nvidia.wd5.myworkdayjobs.com
     site: str = ""      # workday only, e.g. NVIDIAExternalCareerSite
     enabled: bool = True

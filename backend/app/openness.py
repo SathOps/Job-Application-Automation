@@ -76,6 +76,14 @@ def _workday(job: Job, c: httpx.Client) -> bool | None:
     return ok
 
 
+def _keka(job: Job, c: httpx.Client) -> bool | None:
+    company, jid = _split(job)
+    r = c.get(f"https://{company}.keka.com/careers/api/jobs/default/active")
+    if _status(r) is not True:
+        return None
+    return jid in {str(j.get("id")) for j in r.json()}
+
+
 _ASHBY: dict[str, set[str]] = {}
 
 
@@ -115,6 +123,8 @@ def check(job: Job, client: httpx.Client) -> bool | None:
             return False if ok and r.json().get("active") is False else ok
         if job.source == "ashby":
             return _ashby(job, client)
+        if job.source == "keka":
+            return _keka(job, client)
         if job.source == "workday":
             return _workday(job, client)
         if job.source == "linkedin":

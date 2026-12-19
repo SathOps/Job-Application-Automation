@@ -141,7 +141,7 @@ def get_json(client: httpx.Client, method: str, url: str, *, pause: float = 0.0,
 
 
 def get_source(ats: str) -> Source:
-    from app.sources import ashby, greenhouse, lever, smartrecruiters, workday
+    from app.sources import ashby, greenhouse, keka, lever, smartrecruiters, workday
 
     registry = {
         "greenhouse": greenhouse.Greenhouse(),
@@ -149,6 +149,7 @@ def get_source(ats: str) -> Source:
         "ashby": ashby.Ashby(),
         "smartrecruiters": smartrecruiters.SmartRecruiters(),
         "workday": workday.Workday(),
+        "keka": keka.Keka(),
     }
     try:
         return registry[ats]
