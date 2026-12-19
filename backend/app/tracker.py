@@ -146,6 +146,30 @@ def record_question(session: Session, text: str, *, field_type: str = "text",
     return q
 
 
+def question_at(text: str, company: str) -> str:
+    """The same question asked for one company only, because its list doesn't offer your usual answer."""
+    return f"{text.strip()} [{company.strip()}]"
+
+
+def ask(session: Session, text: str, *, options: Iterable[str] | None = None, application: Application,
+        field_type: str = "text") -> Question:
+    """Ask you about a field the app couldn't fill. When you already answered this question but that answer isn't in
+    this form's list, it's asked again for this company with the options shown (it used to stay stuck, unseen)."""
+    opts = list(options) if options else None
+    q = session.scalar(select(Question).where(Question.key == normalize_question(text)))
+    if q is not None and q.status == QuestionStatus.ANSWERED and opts:
+        q = record_question(session, question_at(text, application.job.company), field_type=field_type, options=opts,
+                            application=application)
+        if q.status == QuestionStatus.ANSWERED:  # this company's list changed too
+            q.status = QuestionStatus.PENDING
+    else:
+        q = record_question(session, text, field_type=field_type, options=opts, application=application)
+    if opts and q.status != QuestionStatus.ANSWERED:
+        q.options = opts  # the list as it is now
+        session.flush()
+    return q
+
+
 def known_answer(session: Session, text: str) -> str | None:
     q = session.scalar(select(Question).where(Question.key == normalize_question(text)))
     if q is None or q.status != QuestionStatus.ANSWERED:

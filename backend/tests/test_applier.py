@@ -37,3 +37,22 @@ def test_the_filler_has_no_way_to_submit():
     assert ".click(" not in src  # the runner never clicks anything on the pages it opens
     fill_src = inspect.getsource(fill)
     assert "Enter" not in fill_src and "submit" not in fill_src.lower()  # Enter can submit a form: never pressed
+
+
+def test_the_resume_goes_only_where_a_resume_is_asked(browser, session, profile):
+    """Greenhouse labels every upload button "Attach" (2026-12-19: the resume also went in as the cover letter)."""
+    from app.apply.answers import AnswerEngine, JobContext
+    from app.apply.formscan import scan
+
+    page = browser.new_page()
+    box = lambda i, name: (f'<div role="group" aria-labelledby="l-{i}"><div id="l-{i}">{name}</div><label for="{i}">Attach</label>'  # noqa: E731
+                           f'<input id="{i}" type="file"></div>')
+    page.set_content("<form>" + box("resume", "Resume/CV *") + box("cover_letter", "Cover Letter")
+                     + box("question_1", "Please provide a recent transcript of your undergraduate studies *")
+                     + '<label for="cv2">Attach</label><input id="cv2" type="file"></form>')
+    fields = scan(page)
+    assert [f.label for f in fields][:3] == ["Resume/CV *", "Cover Letter", "Please provide a recent transcript of your undergraduate studies *"]
+    engine = AnswerEngine(profile, {}, session, JobContext("Acme", "ML Intern", "Pune, India", "", "internship", True), None)
+    got = [engine.answer(f) for f in fields]
+    assert [bool(a) for a in got] == [True, False, False, True]
+    page.close()

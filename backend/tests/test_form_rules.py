@@ -66,7 +66,7 @@ def test_desired_role_and_years_in_current_role(engine):
     want = ask(engine, "What is your primary role?")
     assert "Machine Learning Engineer" in want and "AI Engineer" in want
     assert ask(engine, "How many years of experience do you have in your current role?")[0] == "0"
-    assert ask(engine, "How many years of experience do you have in Kubernetes?") is None  # a real skill: ask you
+    assert ask(engine, "How many years of experience do you have in Kubernetes?") == "0"  # you are a fresher (your words, 2026-12-19)
 
 
 def test_not_currently_employed(engine):
@@ -547,3 +547,198 @@ def test_fresher_family_and_future_roles(engine):
     f = Field(key="k", label="Choose how you would like your personal data to be used for future recruitment processes.",
               kind="combobox", required=True, options=opts)
     assert engine.answer(f).value[0].startswith("Option 2")
+
+
+def _in(engine, label, kind, section=""):
+    a = engine.answer(Field(key="k", label=label, kind=kind, required=True, section=section))
+    return a.value if a else None
+
+
+NONCOMPETE = ("Have you ever signed any non-compete or customer non-solicitation agreement with your current or former "
+              "employer or any other agreement which prevents you from performing services for Acme? If yes, please provide "
+              "details and specify the period of restriction. If no, please enter Not Applicable.*")
+
+
+@pytest.mark.parametrize(("label", "kind", "expected"), [
+    ("Are you bonded by your current company/school? If yes, pls state the bond value.*", "textarea", "No"),
+    ("Are you currently under any bond?", "radio", "No"),
+    ("If yes, bond amount", "text", "N/A"),
+    ("Do you have any friends/relatives presently employed by Acme?*", "combobox", "No"),
+    ("Are you referred to this job by an Acme employee?*", "combobox", "No"),
+    (NONCOMPETE, "textarea", "Not Applicable"),  # what the form says to type
+    ("Have you signed a non-compete agreement?", "radio", "No"),
+    ("Current Base/Gross Salary:*", "textarea", "0"),
+    ("Current Variable/Bonus Payout:*", "textarea", "0"),
+    ("Current RSUs/Stock Options:*", "textarea", "0"),
+])
+def test_micron_bond_referral_and_current_pay(engine, label, kind, expected):
+    assert _in(engine, label, kind) == expected
+
+
+@pytest.mark.parametrize("label", ["Are you willing to sign a 2 year service bond?", "Expected Variable/Bonus Payout"])
+def test_bond_and_pay_rules_leave_other_questions_alone(engine, label):
+    assert _in(engine, label, "text") not in ("No", "N/A", "0")
+
+
+def test_when_available_is_answered_under_any_heading(engine):
+    q = "When would you be available if an offer was accepted?"
+    assert _in(engine, q, "combobox", "Are you at least 18 years old?")[0] == "Immediately"
+    assert _in(engine, "Start date", "text", "Education 1") != "Immediately"
+
+
+def test_a_question_that_starts_with_please_is_kept(engine):
+    f = Field(key="k", label="Please enter Race/Ethnicity:", kind="combobox")
+    assert f.clean_label == "Please enter Race/Ethnicity" and engine.answer(f).value[0] == "Indian (India)"
+    assert "disability" in Field(key="k", label="Please select your disability status:", kind="combobox").clean_label
+    assert Field(key="k", label="Gender* Please select an option", kind="select").clean_label == "Gender"
+    assert "country" in Field(key="k", label="Please select the country where you currently reside.*", kind="combobox").clean_label
+    assert "languages" in Field(key="k", label="Please select all the languages you speak fluently.*", kind="combobox").clean_label
+    for msg in ("Please select an option", "Please enter a valid value for this field", "Please select one", "Please fill this field"):
+        assert Field(key="k", label=msg, kind="text").clean_label == ""
+
+
+# ----------------------------------------------------------------------------- caught in a rehearsal on 2026-12-19
+
+def _at(session, location, question, kind="select", options=("Yes", "No")):
+    profile, raw = load_profile_with_raw(FIXTURE_PROFILE)
+    e = AnswerEngine(profile, raw, session, JobContext("Acme", "ML Intern", location, "", "internship", "India" in location))
+    a = e.answer(Field(key="k", label=question, kind=kind, options=list(options) if kind != "text" else [], required=True))
+    return a.value if a else None
+
+
+@pytest.mark.parametrize(("location", "question", "want"), [
+    ("Hong Kong, Japan", "Are you legally authorized to work in Japan or currently hold a student visa that allows you to work "
+                         "as an intern in Japan?", "No"),
+    ("London, UK", "Are you currently legally authorized to work in the country in which this job is based (e.g. you are a "
+                   "citizen, you have a visa, etc.)?", "No"),
+    ("Pune, India", "Are you legally authorized to work in India or do you have a valid visa?", "Yes"),
+    ("Mountain View, USA", "Do you currently hold a valid work visa?", "No"),
+    ("Mountain View, USA", "Do you require work authorization?", "Yes"),
+    ("Pune, India", "Do you require work authorization?", "No"),
+    ("Mountain View, USA", "Do you require visa sponsorship?", "Yes"),
+    ("Seattle, USA", "The start date for this internship falls in May or June 2027. Are you available for the 12-week duration "
+                     "of the role?", "Yes"),
+])
+def test_authorization_is_not_the_same_as_needing_a_visa(session, location, question, want):
+    assert _at(session, location, question) == want
+
+
+def test_boxes_that_want_words_not_yes(session):
+    q = 'What is the address from which you plan on working? If you would need to relocate, please type "relocating".'
+    assert _at(session, "San Francisco, USA", q, "text") == "Relocating"
+    assert _at(session, "Shanghai, China", "Graduation year and month for your highest education.", "text") == "2027/05"
+    assert _at(session, "New York, USA", "How did you initially hear about this job?", options=("LinkedIn", "Other"))[0] == "Other"
+
+
+@pytest.mark.parametrize(("location", "question", "options", "want"), [
+    ("Denver, USA", "You must be permanent US resident - we cannot support VISAs. Are you a permanent US resident?", "yn", "No"),
+    ("Pune, India", "Are you a US citizen?", "yn", "No"),
+    ("Pune, India", "Are you a citizen of India?", "yn", "Yes"),
+    ("Montreal, Canada", "Can you confirm that you currently reside in the Greater Montreal Area and are able to work in a hybrid "
+                         "model?", "yn", "No"),
+    ("New York, USA", "Are you currently enrolled in a Graduate program in the U.S?", "yn", "No"),
+    ("New York, USA", "Are you currently enrolled in a Bachelor's or graduate program?", "yn", "Yes"),
+    ("New York, USA", "Is the university you are currently attending located in the United States?", "yn", "No"),
+    ("Paris, France", "Are you currently living in the location of the internship?",
+     ["Yes", "No, but I plan to relocate for the duration of the internship", "No, I prefer to work remotely"],
+     "No, but I plan to relocate for the duration of the internship"),
+    ("Sao Paulo, Brazil", "This role requires in-office work three days per week. Do you acknowledge and agree to this requirement?",
+     ["Yes, I'm currently located here", "Yes, I'd relocate prior to the start of the role", "No, I'm not located nearby"],
+     "Yes, I'd relocate prior to the start of the role"),
+    ("Chicago, USA", "What is your expected graduation date?", ["Winter 2027", "Spring/Summer 2027", "Fall 2027"],
+     "Spring/Summer 2027"),
+    ("Palo Alto, USA", "Confirm Graduation Date", ["December 2027", "May/June 2028", "December 2028", "Other"], None),
+    ("Singapore", "How many years of work experience do you have with Python (Programming Language)?", [], "0"),
+    ("New York, USA", "What is your current visa status?", [], "Indian citizen; I don't hold a visa for this country"),
+])
+def test_facts_about_you_are_never_a_hopeful_yes(session, location, question, options, want):
+    from app.apply.fill import choose_option
+
+    opts = ["Yes", "No"] if options == "yn" else options
+    got = _at(session, location, question, "select" if opts else "text", opts)
+    if opts and got is not None:
+        got = choose_option(opts, got)
+    assert got == want
+
+
+def test_a_year_never_matches_another_time_of_that_year():
+    from app.apply.fill import choose_option
+
+    assert choose_option(["December 2027", "May/June 2028"], ["May 2027", "2027"]) is None
+    assert choose_option(["Earlier than Fall 2026", "Spring 2027", "Fall 2027"], ["May 2027", "2027"]) == "Spring 2027"
+    assert choose_option(["Jan - Apr 2027", "May - Aug 2027"], "May 2027") == "May - Aug 2027"
+    assert choose_option(["Graduating in 2026", "Graduating in 2027"], "2027") == "Graduating in 2027"
+    assert choose_option(["2025", "2026 - 2028"], "2027") == "2026 - 2028"
+
+
+@pytest.mark.parametrize("question", [
+    "I confirm my availability for a Summer 2027 (June/July starts) internship",
+    "The start date for this internship falls in May or June 2027. Are you available for the 12-week duration of the role?",
+])
+def test_availability_is_a_yes_before_the_list_is_open(session, question):
+    assert _at(session, "Doha, Qatar", question, "combobox", ()) == "Yes"   # it once said "Immediately", then "No" (0)
+
+
+@pytest.mark.parametrize(("question", "options", "want"), [
+    ("How many years of experience do you have in overall?", ["0-8yrs", "8-10yrs", "16yrs+"], "0-8yrs"),
+    ("How many years of experience you have in Java development?", [], "0"),
+    ("How many years of experience you have in Micro-services?", ["0-3yrs", "3yrs+"], "0-3yrs"),
+    ("Do you have experience in Terraform?", ["Yes", "No"], None),       # not in the profile: asked, never claimed
+    ("Do you have 3 years of experience in Python?", ["Yes", "No"], "No"),
+    ("Are you currently working?", ["Yes", "No"], "No"),
+    ("What is current/ last payroll company name?", [], "None (final-year student, no employer yet)"),
+    ("Do you have any UAN discrepancies, overlapping employment periods, or have you ever absconded from any organization?",
+     ["Yes", "No"], "No"),
+    ("Are you currently working somewhere? If yes, please mention the company name.", [], "No"),
+    ("What's your timeline for starting a new role?", [], "Immediately"),
+    ("Have you used Salesforce and/or JIRA to manage customer cases or escalations in a professional setting?", ["Yes", "No"], "No"),
+    ("Are you currently a WPP employee?", ["Yes", "No"], "No"),
+    ("Would you like to receive Quarterly updates? This email would include Hot Jobs.", ["Yes", "No"], "No"),
+    ("If you are shortlisted, the second round will be Face-to-Face. Confirm your willingness to attend the in-person interview",
+     ["Bangalore - Monday to Friday", "Pune(Hinjewadi) - Monday to Friday", "Not available for F2F"], "Pune(Hinjewadi) - Monday to Friday"),
+])
+def test_job_history_questions_on_indian_forms(session, question, options, want):
+    from app.apply.fill import choose_option
+
+    got = _at(session, "India - Pune", question, "select" if options else "text", options)
+    if options and got is not None:
+        got = choose_option(options, got)
+    assert got == want
+
+
+def test_experience_in_a_skill_you_have(profile, session):
+    from app.apply.answers import AnswerEngine, JobContext
+
+    raw = {"skills": {"languages": {"strong": ["Java"]}, "web": ["React", "REST APIs", "Node.js"]}}
+    engine = AnswerEngine(profile, raw, session, JobContext("Acme", "SDE", "Pune, India", "", "full_time", True), None)
+    assert all(engine._knows(x) for x in ("java development", "react.js", "rest api", "node.js"))
+    assert not any(engine._knows(x) for x in ("javascript", "restaurants", "cobol", "docker"))
+
+
+def test_marks_are_compared_as_numbers():
+    from app.apply.fill import choose_option
+
+    bands = ["< 7", "7-7.49", "7.5-7.99", "8.0-8.49", "9.5-10"]
+    assert choose_option(bands, "7.60") == "7.5-7.99"
+    assert choose_option(bands, "7.60/10") == "7.5-7.99"
+    assert choose_option(["7.60", "8.10"], "7.60") == "7.60"
+    assert choose_option(["Below 6", "6-7", "7-8"], "7.60/10") == "7-8"
+
+
+@pytest.mark.parametrize(("location", "question", "want"), [
+    ("Madrid, Spain", "I confirm that I have a valid NIE (Número de Identificación de Extranjero), DNI or EU Work Permit for the "
+                      "whole duration of your internship (minimum five months)", "No"),
+    ("Paris, France", "Will you be able to provide a convention de stage (internship agreement) from a French school?", "No"),
+    ("London, UK", "How did you connect with us?", "Other"),
+])
+def test_permits_and_schools_abroad_are_not_yours(session, location, question, want):
+    from app.apply.fill import choose_option
+
+    options = ["LinkedIn", "Other"] if want == "Other" else ["Yes", "No"]
+    assert choose_option(options, _at(session, location, question, "select", options)) == want
+
+
+def test_preferred_location_once_the_list_is_open(session):
+    from app.apply.fill import choose_option
+
+    assert choose_option(["Pune", "Others"], _at(session, "India - Pune", "What is your preferred location?", "combobox", ["Pune", "Others"])) == "Pune"

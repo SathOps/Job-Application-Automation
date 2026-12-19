@@ -85,8 +85,14 @@ SCAN_JS = r"""
       g.els.push(el);
       continue;
     }
-    const label = labelFor(el);
+    let label = labelFor(el);
     const role = el.getAttribute('role');
+    if (type === 'file' && (!label || /^(attach|upload|browse|choose|select|drop|add)\b/i.test(label))) {
+      // Greenhouse's upload button is just "Attach": what it's for (Resume, Cover Letter, a transcript) names its group
+      const g = el.closest('[role="group"][aria-labelledby]');
+      const own = g && g.getAttribute('aria-labelledby').split(/\s+/).map(i => txt(document.getElementById(i))).join(' ').trim();
+      label = own || (el.id || el.name || label).replace(/[_-]+/g, ' ');
+    }
     out.push({
       key: mark(el), label, name: el.name || null, id: el.id || null,
       kind: role === 'combobox' ? 'combobox' : el.tagName === 'SELECT' ? 'select' : el.tagName === 'TEXTAREA' ? 'textarea' : type,
@@ -142,8 +148,13 @@ class Field:
 # Site validation messages that end up inside a question's label once you've pressed Submit/Next
 # ("What interests you about working for this company?* This question is required")
 NOISE = re.compile(r"\s*(this (question|field) is required|(this )?(field )?is required|required field|"
-                   r"please (enter|select|fill|choose|provide)[^.?!]{0,60}|enter a valid [^.?!]{0,40}|"
+                   r"(?<!if no, )(?<!if no )(?<!if not, )(?<!if none, )please (enter|select|fill|choose|provide)[^.?!]{0,60}|enter a valid [^.?!]{0,40}|"
                    r"invalid (value|input|entry)|can'?t be (blank|empty)|must not be (blank|empty))[.!]?\s*$", re.I)
+
+
+# ...but "Please select the country where you live" is a question; only "Please select an option" is just a message
+ASKS = re.compile(r"\s*please (enter|select|fill|choose|provide)( in| out)?\s+(?!((an?|the|this|one|any|your|at least one|some)\s+)?"
+                  r"(of the )?(valid|correct|option|value|answer|field|item|response|choice|one|date|number|text|something)s?\b)\w", re.I)
 
 
 def strip_noise(label: str) -> str:
@@ -151,7 +162,9 @@ def strip_noise(label: str) -> str:
     label = (label or "").replace("✱", "").strip()
     for _ in range(3):
         before = label
-        label = NOISE.sub("", label).rstrip(" *-–:").strip()
+        cut = NOISE.sub("", label).rstrip(" *-–:").strip()
+        # "Please enter Race/Ethnicity:" is the question itself; "Please enter a valid value" is only a message
+        label = label.rstrip(" *-–:").strip() if not cut and ASKS.match(label) else cut
         if label == before:
             break
     return label
