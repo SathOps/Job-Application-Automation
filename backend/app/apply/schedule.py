@@ -1,4 +1,6 @@
-"""Overnight filling: at a set time (5 AM by default) the app fills your queued forms in its Chrome window and
+"""When the app starts filling by itself: as soon as a job is found (InstantFill, at the end), or overnight.
+
+Overnight filling: at a set time (5 AM by default) the app fills your queued forms in its Chrome window and
 leaves them open, so they're ready when you wake up. Nothing is ever submitted: you press Submit in the morning.
 
 It runs once a day, only within a few hours after the set time (so Chrome never pops up in the middle of your day
@@ -25,6 +27,7 @@ from app.profile import load_profile_with_raw
 
 log = logging.getLogger(__name__)
 WINDOW_HOURS = 3
+RETRY_AFTER = timedelta(hours=1)
 LAST_KEY = "overnight_fill_last"
 
 
@@ -69,6 +72,56 @@ def next_run(now: datetime, at: time | None, last_day: date | None) -> datetime 
     if last_day != now.date() and now < today + timedelta(hours=WINDOW_HOURS):
         return max(today, now)
     return today + timedelta(days=1)
+
+
+class InstantFill:
+    """Applies as soon as a search queues something (settings.apply_as_found; asked for 2026-12-19): no set time.
+
+    It looks once a minute. While a Chrome window from an earlier run is open, that run picks new jobs up itself.
+    Forms that didn't work are tried again after an hour, not every minute."""
+
+    def __init__(self, factory: sessionmaker[Session], settings: Settings, apply_runner):  # noqa: ANN001
+        self.factory, self.settings, self.runner = factory, settings, apply_runner
+        self._stop = threading.Event()
+        self._tried: dict[int, datetime] = {}
+        self.asleep = lid_closed_and_asleep
+
+    def on(self) -> bool:
+        try:
+            return load_profile_with_raw(self.settings.profile_path)[0].settings.apply_as_found
+        except Exception:  # noqa: BLE001
+            return False
+
+    def tick(self, now: datetime | None = None) -> int | None:
+        now = now or datetime.now()
+        if self.runner.running_id is not None or not self.on():
+            return None
+        with self.factory() as s:
+            queued = set(s.scalars(select(Application.id).join(Application.job).where(
+                Application.status == AppStatus.QUEUED, Job.source.in_(APP_SOURCES))))
+        self._tried = {i: t for i, t in self._tried.items() if i in queued and now - t < RETRY_AFTER}
+        if not queued - set(self._tried) or self.asleep():
+            return None
+        run_id = self.runner.start()
+        if run_id is not None:
+            self._tried.update(dict.fromkeys(queued, now))
+            log.info("Applying to %s new job(s): run %s", len(queued), run_id)
+        return run_id
+
+    def start_schedule(self) -> None:
+        def loop() -> None:
+            self._stop.wait(45)
+            while not self._stop.is_set():
+                try:
+                    self.tick()
+                except Exception:  # noqa: BLE001
+                    log.exception("Apply-as-found check failed")
+                self._stop.wait(60)
+
+        threading.Thread(target=loop, name="instant-fill", daemon=True).start()
+
+    def stop(self) -> None:
+        self._stop.set()
 
 
 class OvernightFill:

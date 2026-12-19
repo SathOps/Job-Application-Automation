@@ -18,7 +18,7 @@ from app.config import Settings, get_settings
 from app.db import init_db, make_engine, make_session_factory
 from app.apply.runner import ApplyRunner
 from app.scheduler import DiscoveryRunner
-from app.apply.schedule import OvernightFill
+from app.apply.schedule import InstantFill, OvernightFill
 
 
 def create_app(settings: Settings | None = None, *, schedule: bool | None = None) -> FastAPI:
@@ -30,6 +30,7 @@ def create_app(settings: Settings | None = None, *, schedule: bool | None = None
     apply_runner = ApplyRunner(factory, settings)
     mail_watcher = MailWatcher(factory, settings)
     overnight = OvernightFill(factory, settings, apply_runner)
+    instant = InstantFill(factory, settings, apply_runner)
     if schedule is None:
         schedule = os.environ.get("JOBAPP_SCHEDULER", "1") != "0"
 
@@ -41,10 +42,12 @@ def create_app(settings: Settings | None = None, *, schedule: bool | None = None
             runner.start_schedule()
             mail_watcher.start_schedule()
             overnight.start_schedule()
+            instant.start_schedule()
         yield
         runner.stop()
         mail_watcher.stop()
         overnight.stop()
+        instant.stop()
 
     app = FastAPI(title="Job Application Automation", version="0.2.0", lifespan=lifespan)
     app.state.settings = settings
@@ -54,6 +57,7 @@ def create_app(settings: Settings | None = None, *, schedule: bool | None = None
     app.state.apply_runner = apply_runner
     app.state.mail_watcher = mail_watcher
     app.state.overnight = overnight
+    app.state.instant = instant
 
     # The Vite dev server runs on 5173; in normal use the dashboard is served from this app.
     app.add_middleware(

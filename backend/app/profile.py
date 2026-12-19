@@ -82,6 +82,9 @@ class AppSettings(_Loose):
     ai_tier: str = "free"
     discovery_interval_hours: float = 6
     auto_queue_per_run: int = 25
+    auto_apply_per_run: int = 40      # the same, for sites the app applies to by itself (Greenhouse)
+    apply_as_found: bool = False      # apply as soon as a search queues something, at any time of day
+    quick_search_minutes: float = 60  # with apply_as_found: check the sites the app applies to this often
     min_match_score: float = 0.55
 
 

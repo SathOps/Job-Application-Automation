@@ -9,6 +9,7 @@ import logging
 import re
 import sys
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 import httpx
@@ -16,6 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app import families, filters, tracker
+from app.apply.platforms import APP_SOURCES
 from app.companies import CompanyBoard, load_companies
 from app.config import Settings
 from app.matcher import GeminiMatcher, KeywordMatcher, MatchInput, Matcher, QuotaExhausted, gemini_settings
@@ -26,6 +28,7 @@ from app.sources.jobboards import BOARDS, NEEDS_DETAIL, BoardBlocked, Budget, Se
 
 log = logging.getLogger(__name__)
 MAX_ERRORS = 50
+QUICK = "quick"  # the search between full ones: only sites the app applies to by itself
 
 
 @dataclass
@@ -105,6 +108,7 @@ def process_raws(ctx: _Ctx, source_name: str, raws: list[RawJob], fill_detail, *
             _store_new(ctx, name, raw, JobStatus.SKIPPED, reason, filters.job_type_for(raw.title, raw.employment_type))
             ctx.run.jobs_skipped += 1
             continue
+        ctx.session.commit()  # don't hold the database while the site answers: forms may be filling at the same time
         try:
             raw = fill_detail(raw)
         except BoardBlocked:
@@ -127,12 +131,38 @@ def process_raws(ctx: _Ctx, source_name: str, raws: list[RawJob], fill_detail, *
     ctx.session.commit()
 
 
-def scan_board(ctx: _Ctx, board: CompanyBoard, client: httpx.Client) -> None:
+def scan_board(ctx: _Ctx, board: CompanyBoard, client: httpx.Client, raws: list[RawJob] | None = None) -> None:
     source = get_source(board.ats)
-    raws = source.list_jobs(board, client)
+    if raws is None:
+        raws = source.list_jobs(board, client)
     ctx.run.companies_checked += 1
     process_raws(ctx, source.name, raws, lambda raw: source.fill_detail(raw, board, client), company=board.name,
                  precheck_location=board.ats != "workday")
+
+
+def scan_boards(ctx: _Ctx, boards: list[CompanyBoard], client: httpx.Client, done: int, total: int,
+                at_once: int = 2) -> None:
+    """Check company boards: their job lists are loaded two at a time (12 at once made Greenhouse answer
+    "too many requests" on 2026-12-19), then filtered one by one."""
+    def load(board: CompanyBoard):  # noqa: ANN202
+        try:
+            return get_source(board.ats).list_jobs(board, client)
+        except (httpx.HTTPError, RateLimited, ValueError, KeyError, TypeError) as exc:
+            return exc
+
+    with ThreadPoolExecutor(at_once) as pool:
+        for i in range(0, len(boards), 8):  # in small groups, so thousands of descriptions don't pile up
+            part = boards[i:i + 8]
+            for n, (board, raws) in enumerate(zip(part, pool.map(load, part), strict=True), i + 1):
+                ctx.progress(f"Checking {board.name} ({done + n}/{total})")
+                try:
+                    if isinstance(raws, Exception):
+                        raise raws
+                    scan_board(ctx, board, client, raws)
+                except (httpx.HTTPError, RateLimited, ValueError, KeyError, TypeError) as exc:
+                    ctx.session.rollback()
+                    ctx.error(f"{board.name}: {exc}")
+                    ctx.session.commit()
 
 
 def search_plan(profile: Profile, raw_profile: dict) -> SearchPlan:
@@ -166,7 +196,7 @@ def in_focus_location(loc: filters.Verdict, profile: Profile) -> bool:
     return loc.ok and loc.location_rank in ranks
 
 
-COMPANY_SITES = ("greenhouse", "lever", "ashby", "smartrecruiters", "workday")
+COMPANY_SITES = ("greenhouse", "lever", "ashby", "keka", "smartrecruiters", "workday")
 DEFAULT_SOURCE_BOOST = {"company_career_sites": 0.6, "wellfound": 0.15, "linkedin": 0.15, "unstop": 0.05,
                         "internshala": 0.0}
 
@@ -263,10 +293,15 @@ def role_key(company: str, title: str) -> str:
     return f"{company.lower()}::{t}"
 
 
-def queue_best(ctx: _Ctx) -> None:
-    limit = ctx.profile.settings.auto_queue_per_run
+def queue_best(ctx: _Ctx, sources: tuple[str, ...] | None = None) -> None:
+    """Queue the best matches. With `sources`, only jobs from those sites (the ones the app applies to by itself)."""
+    settings = ctx.profile.settings
+    limit = settings.auto_queue_per_run
     if limit <= 0:
         return
+    if sources and settings.apply_as_found:
+        limit = max(limit, settings.auto_apply_per_run)
+    before = ctx.run.apps_queued
     rerank(ctx.session, ctx.profile)
     focus = set(ctx.profile.targeting.focus_families)
     share = ctx.profile.targeting.other_roles_share if focus else 1.0
@@ -277,10 +312,11 @@ def queue_best(ctx: _Ctx) -> None:
         for j in ctx.session.scalars(select(Job).where(Job.status == JobStatus.APPLIED))
     }
     best = ctx.session.scalars(
-        select(Job).where(Job.status == JobStatus.MATCHED).order_by(Job.priority.desc().nulls_last()).limit(limit * 12)
+        select(Job).where(Job.status == JobStatus.MATCHED, *([Job.source.in_(sources)] if sources else []))
+        .order_by(Job.priority.desc().nulls_last()).limit(limit * 12)
     ).all()
     for job in best:
-        if ctx.run.apps_queued >= limit:
+        if ctx.run.apps_queued - before >= limit:
             break
         if job.application is not None:
             continue
@@ -321,14 +357,21 @@ def run_discovery(factory: sessionmaker[Session], settings: Settings, *, run_id:
         own_client = client is None
         client = client or make_client()
         try:
-            for n, board in enumerate(boards, 1):
-                ctx.progress(f"Checking {board.name} ({n}/{len(boards)})")
-                try:
-                    scan_board(ctx, board, client)
-                except (httpx.HTTPError, RateLimited, ValueError) as exc:
-                    session.rollback()
-                    ctx.error(f"{board.name}: {exc}")
-                    session.commit()
+            # Sites the app applies to by itself come first: their matches are queued (and applied to) right away,
+            # while the rest of the search goes on. A quick search checks only these.
+            quick = run.trigger == QUICK
+            first = [b for b in boards if b.ats in APP_SOURCES]
+            rest = [] if quick else [b for b in boards if b.ats not in APP_SOURCES]
+            total = len(first) + len(rest)
+            if first:
+                scan_boards(ctx, first, client, 0, total)
+            if first and (quick or profile.settings.apply_as_found):
+                matcher = matcher or build_matcher(profile, raw_profile, session)
+                match_new_jobs(ctx, matcher)
+                queue_best(ctx, APP_SOURCES)
+            scan_boards(ctx, rest, client, len(first), total)
+            if quick:
+                jobboards = []
             if jobboards is None:
                 wanted = set((raw_profile.get("search") or {}).get("boards") or [])
                 on = set(profile.settings.platforms or [])
@@ -347,16 +390,17 @@ def run_discovery(factory: sessionmaker[Session], settings: Settings, *, run_id:
         finally:
             if own_client:
                 client.close()
-        matcher = matcher or build_matcher(profile, raw_profile, session)
-        match_new_jobs(ctx, matcher)
-        queue_best(ctx)
+        if not quick:
+            matcher = matcher or build_matcher(profile, raw_profile, session)
+            match_new_jobs(ctx, matcher)
+            queue_best(ctx)
         # don't suggest postings that closed, or that only take people already living in another city
         ctx.progress("Checking that waiting jobs are still open")
         try:
             from app import openness
 
             openness.skip_locked_jobs(session, profile)
-            gone = openness.sweep(session, profile)
+            gone = openness.sweep(session, profile, limit=20 if quick else 150)
             if gone["closed"] or gone["location"]:
                 ctx.error(f"Removed {gone['closed']} closed posting(s) and {gone['location']} only open to people "
                           f"living elsewhere")

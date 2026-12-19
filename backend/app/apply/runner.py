@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import logging
 import random
+import re
 import threading
 import time
 from pathlib import Path
@@ -40,8 +41,10 @@ from app.profile import Profile, load_profile_with_raw
 log = logging.getLogger(__name__)
 MAX_ATTEMPTS = 3
 WATCH_HOURS = 3  # how long the filled tabs are watched for your submissions before the app lets go
+MORE_SECONDS = 20  # while tabs are open, how often to look for newly queued jobs
 STALL_MINUTES = 15  # one form taking longer than this means Chrome froze (e.g. the Mac slept mid-run)
 DEFAULTS = {"apply_batch_size": "10"}
+WINDOW_CLOSED = re.compile(r"(page|context|browser) has been closed|target closed|browser has disconnected", re.I)
 
 
 def get_setting(session: Session, key: str) -> str:
@@ -78,6 +81,7 @@ def fill_form(page, fields: list[Field], engine: AnswerEngine, resume: str | Non
     for pos, f in enumerate(fields):
         label = f.clean_label or f.name or "(unlabelled field)"
         ans = engine.answer(f)
+        engine.session.commit()  # "times used" and the AI count: saved now, not held while the page is filled
         if ans is not None and ans.value == "RESUME" and resume is None:
             rows.append(dict(position=pos, label=label, kind=f.kind, required=f.required, value=None,
                              source="missing", note="Resume not in resumes/ yet: attach it yourself before submitting"))
@@ -96,6 +100,14 @@ def fill_form(page, fields: list[Field], engine: AnswerEngine, resume: str | Non
                                  note="Optional: left blank"))
             continue
         res = fill_field(page, f, ans.value, resume_path=resume)
+        if not res.ok and res.options and f.kind in ("combobox", "select", "radio", "checkbox_group"):
+            # your answer isn't in this list: the same fact in other words, or the AI's pick among the real options
+            f.options = [o for o in res.options if o]
+            alt = engine.other_choice(f, ans)
+            if alt is not None:
+                again = fill_field(page, f, alt.value, resume_path=resume)
+                if again.ok:
+                    res, ans = again, alt
         if res.ok:
             rows.append(dict(position=pos, label=label, kind=f.kind, required=f.required, value=res.value,
                              source=ans.source, note=ans.note))
@@ -116,6 +128,7 @@ class ApplyContext:
         self.shots.mkdir(parents=True, exist_ok=True)
         self.last_progress = time.monotonic()  # doesn't advance while the Mac sleeps, so sleeping isn't a stall
         self.stalled = threading.Event()
+        self.closed = False  # you closed the Chrome window
 
     def progress(self, msg: str) -> None:
         self.last_progress = time.monotonic()
@@ -145,6 +158,7 @@ def process_application(ctx: ApplyContext, browser, app: Application):  # noqa: 
         resume = str(path) if path.is_file() else None
 
     app.attempts = (app.attempts or 0) + 1
+    s.commit()  # never keep the database locked while a page loads or the AI writes: a search may be running too
     page = browser.new_page()
     keep_open = False
     try:
@@ -163,18 +177,19 @@ def process_application(ctx: ApplyContext, browser, app: Application):  # noqa: 
         rows += [dict(r, position=r["position"] + len(rows)) for r in more_rows]
         unresolved += more_unresolved
 
+        shot = ctx.shots / f"app-{app.id}.png"
+        page.screenshot(path=str(shot), full_page=True)
         app.answers.clear()
         s.flush()
         for r in rows:
             app.answers.append(FilledAnswer(**r))
-        shot = ctx.shots / f"app-{app.id}.png"
-        page.screenshot(path=str(shot), full_page=True)
         app.screenshot = str(shot.relative_to(ctx.settings.data_dir))
         app.filled_at = utcnow()
+        s.commit()
 
         if unresolved:
             for f, options in unresolved:
-                tracker.record_question(s, f.clean_label, field_type=f.kind, options=options or None, application=app)
+                tracker.ask(s, f.clean_label, field_type=f.kind, options=options or None, application=app)
             n = len(unresolved)
             tracker.set_status(s, app, AppStatus.NEEDS_INPUT,
                                f"Paused on {n} question{'s' if n > 1 else ''} you haven't answered before")
@@ -185,7 +200,7 @@ def process_application(ctx: ApplyContext, browser, app: Application):  # noqa: 
         if resume is None:
             msg += " (attach your resume first: it isn't in resumes/ yet)"
         if autosubmit.enabled(ctx.profile.settings.submitting):
-            held = autosubmit.why_not(job.source, rows, resume)
+            held = autosubmit.why_not(job.source, rows, resume, in_india=_job_context(job).is_india)
             if held is None:
                 ok, what = autosubmit.submit(page, job.source)
                 if ok:
@@ -204,10 +219,11 @@ def process_application(ctx: ApplyContext, browser, app: Application):  # noqa: 
         keep_open = True
         return Outcome.FILLED, page
     except Exception as exc:  # noqa: BLE001
-        if ctx.stalled.is_set():  # Chrome froze and was closed: not this form's fault, it stays lined up
+        reason = str(exc).splitlines()[0][:200]
+        ctx.closed = ctx.closed or bool(WINDOW_CLOSED.search(reason))
+        if ctx.stalled.is_set() or ctx.closed:  # Chrome froze or you closed it: not this form's fault, it stays lined up
             app.attempts -= 1
             return Outcome.FAILED, None
-        reason = str(exc).splitlines()[0][:200]
         ctx.error(f"{job.company} – {job.title}: {reason}")
         if app.attempts >= MAX_ATTEMPTS:
             tracker.set_status(s, app, AppStatus.FAILED, f"Couldn't fill the form: {reason}")
@@ -245,8 +261,10 @@ def check_submissions(ctx: ApplyContext, open_pages: dict[int, object]) -> list[
 
 
 def watch_open_tabs(ctx: ApplyContext, open_pages: dict[int, object], stop: threading.Event | None = None,
-                    poll: float = 3.0, max_seconds: float = WATCH_HOURS * 3600) -> None:
-    started = time.monotonic()
+                    poll: float = 3.0, max_seconds: float = WATCH_HOURS * 3600, more=None) -> list:  # noqa: ANN001
+    """Watch the open tabs until they're all submitted or closed. `more` (applying as jobs are found) is asked for
+    newly queued applications now and then: when there are some, they're returned to be filled in the same window."""
+    started = asked = time.monotonic()
     while open_pages and time.monotonic() - started < max_seconds and not (stop and stop.is_set()):
         n = len(open_pages)
         ctx.progress(f"Chrome is open with {n} filled form{'s' if n > 1 else ''}: check each tab and press Submit "
@@ -254,7 +272,13 @@ def watch_open_tabs(ctx: ApplyContext, open_pages: dict[int, object], stop: thre
         check_submissions(ctx, open_pages)
         if not open_pages:
             break
+        if more and time.monotonic() - asked >= MORE_SECONDS:
+            asked = time.monotonic()
+            found = more()
+            if found:
+                return found
         time.sleep(poll)
+    return []
 
 
 def run_apply(factory: sessionmaker[Session], settings: Settings, *, run_id: int | None = None, browser=None,  # noqa: ANN001
@@ -287,20 +311,30 @@ def run_apply(factory: sessionmaker[Session], settings: Settings, *, run_id: int
         ctx = ApplyContext(s, run, profile, raw, settings, writer, on_progress)
         batch = limit or int(get_setting(s, "apply_batch_size"))
         # Only company career sites: everything else is applied to with the extension, in your own Chrome.
-        stmt = (select(Application).join(Application.job)
-                .where(Application.status == AppStatus.QUEUED, Job.source.in_(platforms.APP_SOURCES)))
-        if app_ids:
-            stmt = stmt.where(Application.id.in_(app_ids))
-        apps = s.scalars(stmt.order_by(Job.priority.desc().nulls_last(), Application.id).limit(batch)).all()
-        if apps and not app_ids:  # drop postings that closed (or only take locals elsewhere) before opening them
-            try:
-                from app import openness
+        instant = profile.settings.apply_as_found and not app_ids and limit is None
+        failed_now: set[int] = set()  # tried in this run and didn't work: not again until the next run
 
-                openness.sweep(s, profile, app_ids=[a.id for a in apps], pause=0.2)
-                apps = [a for a in apps if a.status == AppStatus.QUEUED]
-            except Exception as exc:  # noqa: BLE001
-                s.rollback()
-                log.warning("Open-postings check failed: %s", exc)
+        def next_apps() -> list[Application]:
+            stmt = (select(Application).join(Application.job)
+                    .where(Application.status == AppStatus.QUEUED, Job.source.in_(platforms.APP_SOURCES)))
+            if app_ids:
+                stmt = stmt.where(Application.id.in_(app_ids))
+            if failed_now:
+                stmt = stmt.where(Application.id.not_in(failed_now))
+            found = s.scalars(stmt.order_by(Job.priority.desc().nulls_last(), Application.id).limit(batch)
+                              .execution_options(populate_existing=True)).all()
+            if found and not app_ids:  # drop postings that closed (or only take locals elsewhere) before opening them
+                try:
+                    from app import openness
+
+                    openness.sweep(s, profile, app_ids=[a.id for a in found], pause=0.2)
+                    found = [a for a in found if a.status == AppStatus.QUEUED]
+                except Exception as exc:  # noqa: BLE001
+                    s.rollback()
+                    log.warning("Open-postings check failed: %s", exc)
+            return list(found)
+
+        apps = next_apps()
 
         def watchdog(filling_done: threading.Event) -> None:
             while not filling_done.wait(min(30.0, stall_seconds / 4)):
@@ -312,28 +346,35 @@ def run_apply(factory: sessionmaker[Session], settings: Settings, *, run_id: int
 
         def work(br) -> None:  # noqa: ANN001
             open_pages: dict[int, object] = {}
-            filling_done = threading.Event()
-            if stall_seconds:
-                threading.Thread(target=watchdog, args=(filling_done,), name=f"fill-{run_id}-watchdog",
-                                 daemon=True).start()
-            try:
-                fill_all(br, open_pages)
-            finally:
-                filling_done.set()
-            if ctx.stalled.is_set():
-                ctx.error("Chrome stopped responding (the Mac probably went to sleep), so the app closed it. "
-                          "Forms it hadn't finished are still lined up: press Fill forms now to try again.")
-                return
-            if watch and open_pages:
-                watch_open_tabs(ctx, open_pages, stop)
-
-        def fill_all(br, open_pages: dict[int, object]) -> None:  # noqa: ANN001
-            for n, app in enumerate(apps, 1):
+            todo, told = apps, (0, 0, 0)
+            while todo:
+                filling_done = threading.Event()
+                if stall_seconds:
+                    ctx.last_progress = time.monotonic()
+                    threading.Thread(target=watchdog, args=(filling_done,), name=f"fill-{run_id}-watchdog",
+                                     daemon=True).start()
+                try:
+                    fill_all(br, open_pages, todo)
+                finally:
+                    filling_done.set()
                 if ctx.stalled.is_set():
+                    ctx.error("Chrome stopped responding (the Mac probably went to sleep), so the app closed it. "
+                              "Forms it hadn't finished are still lined up: press Fill forms now to try again.")
+                    return
+                if ctx.closed or (stop and stop.is_set()):
+                    return
+                todo = next_apps() if instant else []
+                if not todo and watch and open_pages:
+                    told = tell(told)
+                    todo = watch_open_tabs(ctx, open_pages, stop, more=next_apps if instant else None)
+
+        def fill_all(br, open_pages: dict[int, object], apps: list[Application]) -> None:  # noqa: ANN001
+            for n, app in enumerate(apps, 1):
+                if ctx.stalled.is_set() or (stop and stop.is_set()):
                     break
                 ctx.progress(f"Filling {n}/{len(apps)}: {app.job.company} – {app.job.title}")
                 outcome, page = process_application(ctx, br, app)
-                if ctx.stalled.is_set():
+                if ctx.stalled.is_set() or ctx.closed:
                     break
                 run.processed += 1
                 if outcome == Outcome.SUBMITTED:
@@ -345,9 +386,34 @@ def run_apply(factory: sessionmaker[Session], settings: Settings, *, run_id: int
                     run.paused += 1
                 else:
                     run.failed += 1
+                    failed_now.add(app.id)
                 s.commit()
                 if n < len(apps):
                     time.sleep(random.uniform(2, 5))
+
+        reported = [(0, 0, 0)]  # submitted, filled and paused counts you've been told about
+
+        def tell(before: tuple[int, int, int]) -> tuple[int, int, int]:
+            """Notify you about what's new since the last notification of this run (the first one is the usual one)."""
+            now = (run.submitted, run.practiced, run.paused)
+            submitted, filled, paused = (max(0, a - b) for a, b in zip(now, before, strict=True))
+            if submitted or filled or paused:
+                from app.notify import notify
+
+                parts = []
+                if submitted:
+                    parts.append(f"{submitted} application{'s' if submitted != 1 else ''} submitted automatically")
+                if filled:
+                    parts.append(f"{filled} form{'s' if filled != 1 else ''} filled: check and submit them")
+                if paused:
+                    parts.append(f"{paused} waiting on your answers")
+                page = "/applications?status=ready_to_submit" if filled else \
+                    "/applications?status=submitted" if submitted and not paused else "/questions"
+                key = f"fill:{run_id}" if before == (0, 0, 0) else f"fill:{run_id}:{sum(now)}"
+                notify(s, list(profile.settings.notifications or []), key, "Forms ready for you" if filled or paused
+                       else "Applications sent", "; ".join(parts) + ".", path=page)
+            reported[0] = now
+            return now
 
         if apps:
             if browser is not None:
@@ -356,20 +422,7 @@ def run_apply(factory: sessionmaker[Session], settings: Settings, *, run_id: int
                 # Always a visible window: you're the one who reviews and submits.
                 with browser_session(settings.data_dir / "browser-profile", headless=False) as br:
                     work(br)
-        if run.practiced or run.paused or run.submitted:
-            from app.notify import notify
-
-            parts = []
-            if run.submitted:
-                parts.append(f"{run.submitted} application{'s' if run.submitted != 1 else ''} submitted automatically")
-            if run.practiced:
-                parts.append(f"{run.practiced} form{'s' if run.practiced != 1 else ''} filled: check and submit them")
-            if run.paused:
-                parts.append(f"{run.paused} waiting on your answers")
-            page = "/applications?status=ready_to_submit" if run.practiced else \
-                "/applications?status=submitted" if run.submitted and not run.paused else "/questions"
-            notify(s, list(profile.settings.notifications or []), f"fill:{run_id}", "Forms ready for you",
-                   "; ".join(parts) + ".", path=page)
+        tell(reported[0])
         run.status = "done"
         run.progress = None
         run.finished_at = utcnow()

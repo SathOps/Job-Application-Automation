@@ -455,6 +455,7 @@ def discovery_status(request: Request, session: Session = Depends(get_session),
         last=last,
         next_run_at=None if current else runner.next_run_at(),
         interval_hours=runner.interval().total_seconds() / 3600,
+        quick_minutes=runner.quick_minutes(),
         ai_configured=bool(cfg["api_key"]),
         ai_requests_today=usage.requests if usage else 0,
         ai_daily_limit=cfg["daily_limit"],
@@ -503,6 +504,7 @@ def apply_status(request: Request, session: Session = Depends(get_session),
         ai_configured=bool(gemini_settings()["api_key"]),
         overnight_at=at.strftime("%H:%M") if (at := request.app.state.overnight.fill_at()) else None,
         overnight_next=request.app.state.overnight.next_run(),
+        instant=request.app.state.instant.on(),
     )
 
 

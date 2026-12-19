@@ -73,6 +73,7 @@ class DiscoveryStatus(BaseModel):
     last: RunOut | None
     next_run_at: datetime | None
     interval_hours: float
+    quick_minutes: float | None = None  # how often the sites the app applies to by itself are checked
     ai_configured: bool
     ai_requests_today: int
     ai_daily_limit: int
@@ -157,6 +158,7 @@ class ApplyStatus(BaseModel):
     resumes_total: int
     ai_configured: bool
     overnight_at: str | None = None      # "05:00", or None when overnight filling is off
+    instant: bool = False                # apply as soon as a job is found
     overnight_next: datetime | None = None  # local time of the next overnight run
 
 

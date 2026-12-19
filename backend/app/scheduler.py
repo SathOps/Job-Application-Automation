@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import Settings
-from app.discovery import run_discovery
+from app.discovery import QUICK, run_discovery
 from app.models import DiscoveryRun, utcnow
 from app.profile import load_profile
 
@@ -76,8 +76,25 @@ class DiscoveryRunner:
 
     def next_run_at(self):
         with self.factory() as s:
-            last = s.scalar(select(DiscoveryRun.started_at).order_by(DiscoveryRun.started_at.desc()).limit(1))
+            last = s.scalar(select(DiscoveryRun.started_at).where(DiscoveryRun.trigger != QUICK)
+                            .order_by(DiscoveryRun.started_at.desc()).limit(1))
         return (last + self.interval()) if last else utcnow()
+
+    def quick_due(self) -> bool:
+        """Applying as jobs are found: between full searches, check the sites the app applies to by itself."""
+        minutes = self.quick_minutes()
+        if minutes is None:
+            return False
+        with self.factory() as s:
+            last = s.scalar(select(DiscoveryRun.started_at).order_by(DiscoveryRun.started_at.desc()).limit(1))
+        return last is None or utcnow() >= last + timedelta(minutes=minutes)
+
+    def quick_minutes(self) -> float | None:
+        try:
+            st = load_profile(self.settings.profile_path).settings
+        except Exception:  # noqa: BLE001
+            return None
+        return max(15.0, st.quick_search_minutes) if st.apply_as_found and st.quick_search_minutes > 0 else None
 
     def start_schedule(self) -> None:
         def loop() -> None:
@@ -86,6 +103,8 @@ class DiscoveryRunner:
                 try:
                     if utcnow() >= self.next_run_at() and self._current is None:
                         self.start("scheduled")
+                    elif self._current is None and self.quick_due():
+                        self.start(QUICK)
                 except Exception:  # noqa: BLE001
                     log.exception("Scheduler check failed")
                 self._stop.wait(300)
