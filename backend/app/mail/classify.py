@@ -180,6 +180,18 @@ class Candidate:
     company: str
     title: str
     created_at: object = None
+    waiting: bool = False  # filled in before this email came, and no receipt for it yet
+
+
+def _title_rank(title: str, mail: Mail) -> int:
+    """How clearly the email names this job: 2 its full title, 1 its first words, 0 not at all. Whole words:
+    "Engineer" once matched "Engineering", so Zurich's receipt went to another Pinterest job (2026-12-19)."""
+    plain = lambda s: " ".join(re.findall(r"[a-z0-9]+", s.lower()))  # noqa: E731
+    text, name = f" {plain(mail.subject)} {plain(mail.body[:8000])} ", plain(title)
+    if name and f" {name} " in text:
+        return 2
+    words = [w for w in re.findall(r"[a-z]+", title.lower()) if len(w) > 3][:3]
+    return 1 if words and all(f" {w} " in text for w in words) else 0
 
 
 def match(mail: Mail, candidates: list[Candidate]) -> tuple[int | None, str]:
@@ -214,13 +226,14 @@ def match(mail: Mail, candidates: list[Candidate]) -> tuple[int | None, str]:
     best = scored[0]
     if len(scored) > 1 and scored[1][0] == best[0] and scored[1][1].company.lower() != best[1].company.lower():
         return None, "Matches more than one company; link it yourself"
-    same_company = [c for s, c in scored if s == best[0]]
-    if len(same_company) > 1:  # several applications at one company: prefer the one whose title appears
-        for c in same_company:
-            words = [w for w in re.findall(r"[a-z]+", c.title.lower()) if len(w) > 3]
-            if words and all(w in subject or w in body for w in words[:3]):
-                return c.application_id, f"Matched {c.company} – {c.title}"
-        newest = max(same_company, key=lambda c: c.created_at or 0)
+    same_company = [c for _, c in scored if c.company.lower() == best[1].company.lower()]
+    if len(same_company) > 1:  # several applications at one company: the one it names, else the one waiting for a receipt
+        ranks = {c.application_id: _title_rank(c.title, mail) for c in same_company}
+        top = max(ranks.values())
+        named = [c for c in same_company if ranks[c.application_id] == top]
+        if top and len(named) == 1:
+            return named[0].application_id, f"Matched {named[0].company} – {named[0].title}"
+        newest = max([c for c in named if c.waiting] or named, key=lambda c: c.created_at or 0)
         return newest.application_id, f"Matched {newest.company} (most recent of {len(same_company)} applications there)"
     return best[1].application_id, f"Matched {best[1].company} – {best[1].title}"
 

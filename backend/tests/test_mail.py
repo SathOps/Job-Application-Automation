@@ -604,3 +604,29 @@ def test_a_registration_confirmation_is_a_receipt_not_a_test():
     m = mail("Your registration for Ensemble Global's 2027 Internship Programme is confirmed",
              "You'll receive the online assessment link and test schedule soon.", sender="MyCareernet <alerts@mycareernet.co>")
     assert classify(m) == "received"
+
+
+def test_two_applications_at_one_company_each_get_their_own_receipt(session, profile, sent):
+    """Enterpret, Pinterest and Tower Research, 2026-12-19: both receipts went to one application."""
+    now = utcnow()
+    old, one, two = (_app(session, profile, n=n, status=s) for n, s in
+                     ((1, AppStatus.SUBMITTED), (2, AppStatus.READY_TO_SUBMIT), (3, AppStatus.READY_TO_SUBMIT)))
+    one.job.title, two.job.title = "Machine Learning Intern", "Backend Intern"
+    one.filled_at, two.filled_at = now - timedelta(minutes=10), now - timedelta(minutes=5)
+    session.flush()
+    first = mail("Thank you for applying to Acme", "We got it.", mid="<r1@x>", when=now - timedelta(minutes=7))
+    sync.process(session, [first], profile)
+    assert (one.status, two.status) == (AppStatus.SUBMITTED, AppStatus.READY_TO_SUBMIT)
+    again = mail(first.subject, first.body, mid="<r2@x>", when=now - timedelta(minutes=2))
+    sync.process(session, [again], profile)
+    assert two.status == AppStatus.SUBMITTED
+    third = mail(first.subject, first.body, mid="<r3@x>", when=now)  # nothing left waiting: the same email twice
+    sync.process(session, [third], profile)
+    assert session.scalars(select(EmailRecord).order_by(EmailRecord.received_at.desc())).first().ignored
+
+
+def test_a_receipt_goes_to_the_job_it_names():
+    cands = [Candidate(1, "Acme", "Software Engineering Intern 2027 (Zurich)", datetime(2026, 1, 1)),
+             Candidate(2, "Acme", "Software Engineer Intern, AI Enablement (USA)", datetime(2026, 1, 2))]
+    m = mail("Your application for Software Engineering Intern 2027 (Zurich) at Acme", "", sender="jobs@acme.com")
+    assert match(m, cands)[0] == 1 and match(m, cands[::-1])[0] == 1

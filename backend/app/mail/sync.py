@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import replace
 from datetime import timedelta
 
 from sqlalchemy import select
@@ -118,6 +119,15 @@ def _duplicate_of(session: Session, rec: EmailRecord) -> EmailRecord | None:
     ).order_by(EmailRecord.received_at).limit(1))
 
 
+def _waiting(session: Session, rec: EmailRecord) -> dict[int, Application]:
+    """Forms filled in before this email came that no receipt has arrived for yet."""
+    if not rec.received_at:
+        return {}
+    rows = session.scalars(select(Application).options(selectinload(Application.job)).where(
+        Application.status == AppStatus.READY_TO_SUBMIT, Application.filled_at.is_not(None), Application.filled_at <= rec.received_at))
+    return {a.id: a for a in rows}
+
+
 def _dismissed_before(session: Session, rec: EmailRecord) -> bool:
     """You said an earlier email of this kind from this sender wasn't about your applications."""
     return bool(rec.sender) and session.scalar(select(EmailRecord.id).where(
@@ -132,13 +142,18 @@ def resolve(session: Session, rec: EmailRecord, mail: Mail, cands: list[Candidat
     if _dismissed_before(session, rec):
         rec.ignored, rec.match_note = True, DISMISSED_NOTE
         return None
+    waiting = _waiting(session, rec) if rec.kind == "received" else {}
+    pool = [replace(c, waiting=c.application_id in waiting) for c in cands] if waiting else cands
     dup = _duplicate_of(session, rec)
+    if dup is not None and any(a.filled_at > dup.received_at and dup.application_id != a.id and dup.application
+                               and a.job.company.lower() == dup.application.job.company.lower() for a in waiting.values()):
+        dup = None  # the same words, but for another form you sent to that company since
     if dup is not None:
         rec.application_id, rec.ignored, rec.match_note = dup.application_id, True, DUPLICATE_NOTE
         return None
     # applications created well after the email can't be what it's about (it's an earlier application there)
     limit = (mail.received_at + timedelta(days=1)) if mail.received_at else None
-    usable = [c for c in cands if limit is None or c.created_at is None or c.created_at <= limit]
+    usable = [c for c in pool if limit is None or c.created_at is None or c.created_at <= limit]
     app_id, note = match(mail, usable)
     app = session.get(Application, app_id) if app_id else None
     if app is None:
