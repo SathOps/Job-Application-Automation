@@ -165,7 +165,12 @@ def test_page_script_never_submits():
     assert "if (!WORKDAY" in search_now and code.count('"Enter"') == search_now.count('"Enter"')
     # the only things it ever clicks: the field itself (checkbox/combobox), a radio/checkbox option, a dropdown option,
     # and Workday's "Add" / "Add Another" section buttons (btn), found only by that exact text
-    assert set(re.findall(r"(\w+)\.click\(\)", code)) <= {"el", "opt", "pick", "btn", "country"}
+    assert set(re.findall(r"(\w+)\.click\(\)", code)) <= {"el", "opt", "pick", "btn", "country", "kekaAdd", "kekaBin"}
+    # Keka's "+ Add Experience / Education Details", and the bins on its own rows and skills: found by the page function
+    # they call, and only in the clean-up after its resume reader ran
+    assert code.count("kekaAdd.click()") == 1 and "const kekaAdd = document.querySelector(`[onclick^=\"addNew${" in code
+    assert code.count("kekaBin.click()") == 2 and code.count('const kekaBin = ') == 2
+    assert "querySelector('[onclick^=\"removeSkill\"]')" in code and "querySelector(`[onclick^=\"remove${" in code
     # "country" is an entry of the open dropdown itself (a list that asks for the country first), nothing else
     assert code.count("country.click()") == 1 and "const country = !pick && via && opts.find(" in code
     assert "/^add( another)?$/i.test(txt(el))" in code and code.count("btn.click()") == 1

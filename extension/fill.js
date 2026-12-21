@@ -60,31 +60,42 @@ async function fillTab(tab, say = () => {}) {
   // Workday: add one Work Experience / Education / Language block per entry in your profile first
   const adds = await inPage(tab.id, (c) => window.__jobAppFill.addBlocks(c), [ping.blocks || {}]).catch(() => []);
   if (adds.some((r) => r.result > 0)) await pause(800);
-  const scans = await inPage(tab.id, () => window.__jobAppFill.scan());
+  const look = async () => (await inPage(tab.id, () => window.__jobAppFill.scan()))
+    .flatMap((r) => r.result.map((f) => ({ ...f, key: `${r.frameId}|${f.key}` })));
+  let fields = await look();
   const texts = await inPage(tab.id, () => window.__jobAppFill.pageText(), [], false);
-  const fields = [];
-  scans.forEach((r) => r.result.forEach((f) => fields.push({ ...f, key: `${r.frameId}|${f.key}` })));
   if (!fields.length) {
     return { text: "No form fields found on this page. Open the application form (e.g. click Apply) first.", cls: "warn", ok: false, need: 0 };
   }
   say(`Getting answers for ${fields.length} fields…`);
   const page = { url: tab.url, page_title: tab.title || "", page_text: (texts[0] && texts[0].result) || "" };
-  const res = await api("/answers", {
+  const ask = (list) => api("/answers", {
     ...page,
-    fields: fields.map(({ key, label, kind, required, id, name, options, maxlength, section, current }) =>
+    fields: list.map(({ key, label, kind, required, id, name, options, maxlength, section, current }) =>
       ({ key, label, kind, required, id, name, options: options || [], maxlength, section: section || "", current: current || "" })),
   });
-  let resume = null;
-  const fileAns = res.answers.find((a) => a.kind === "file");
-  if (fileAns) {
-    const r = await fetch(`${API}/resume/${encodeURIComponent(fileAns.resume)}`);
-    if (r.ok) {
-      const buf = new Uint8Array(await r.arrayBuffer());
-      let bin = "";
-      for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
-      resume = { name: fileAns.resume, b64: btoa(bin) };
-    }
+  const resumeFor = async (got) => {
+    const fileAns = got.answers.find((a) => a.kind === "file");
+    const r = fileAns && await fetch(`${API}/resume/${encodeURIComponent(fileAns.resume)}`);
+    if (!r || !r.ok) return null;
+    const buf = new Uint8Array(await r.arrayBuffer());
+    let bin = "";
+    for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+    return { name: fileAns.resume, b64: btoa(bin) };
+  };
+  // Keka fills the form itself from your resume, and gets it wrong: upload first, clear its guesses, read again
+  const upload = fields.filter((f) => f.kind === "file" && f.id === "resume-upload" && !f.filled);
+  if (upload.length) {
+    const cv = await resumeFor(await ask(upload));
+    say("Uploading your resume and clearing the site's guesses…");
+    const [frameId] = upload[0].key.split("|");
+    const out = cv && await chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [Number(frameId)] },
+      func: (p) => window.__jobAppFill.prepare(p), args: [{ resume: cv, counts: ping.blocks || {} }] });
+    if (out && out[0] && out[0].result) fields = await look();
+    say(`Getting answers for ${fields.length} fields…`);
   }
+  const res = await ask(fields);
+  const resume = await resumeFor(res);
   // Send each frame only its own fields.
   const frames = (list, got) => {
     const out = {};

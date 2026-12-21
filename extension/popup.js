@@ -16,8 +16,17 @@ function showStatus(s) {
   if (s && s.text) setText("batch", s.text, s.cls);
 }
 
+// Chrome reads this window's files fresh from disk but keeps the rest of the extension as it was when last loaded, so
+// after an update the two can differ (no background worker to answer, or an old one). Offer the reload here.
+async function checkVersion() {
+  const onDisk = await fetch(chrome.runtime.getURL("manifest.json"), { cache: "no-store" }).then((r) => r.json()).catch(() => null);
+  $("update").hidden = !onDisk || onDisk.version === chrome.runtime.getManifest().version;
+}
+$("update-now").addEventListener("click", () => chrome.runtime.reload());
+
 async function init() {
   [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  checkVersion();
   try {
     const p = await api("/ping");
     setText("conn", `Connected · ${p.name}`, "ok");
@@ -65,17 +74,29 @@ async function loadNext() {
   }
 }
 
+// No background worker is running: fill from this window instead, which works as long as it stays open
+const NO_WORKER = /receiving end does not exist/i;
+const fillHere = () => fillTab(tab, (text) => setText("result", `${text} Keep this window open.`))
+  .catch((e) => ({ text: `Couldn't fill: ${e.message || e}`, cls: "bad" }));
+
 $("fill").addEventListener("click", async () => {
   $("fill").disabled = $("fill-next").disabled = true;
   setText("result", "Reading the form…");
-  const r = await chrome.runtime.sendMessage({ type: "fill", tabId: tab.id }).catch((e) => ({ text: String(e), cls: "bad" }));
+  const r = await chrome.runtime.sendMessage({ type: "fill", tabId: tab.id }).catch((e) =>
+    NO_WORKER.test(e.message) ? fillHere() : { text: `Couldn't fill: ${e.message || e}`, cls: "bad" });
   setText("result", r.text, r.cls);
   $("fill").disabled = $("fill-next").disabled = false;
 });
 
 $("fill-next").addEventListener("click", () => {
   $("fill").disabled = $("fill-next").disabled = true;
-  chrome.runtime.sendMessage({ type: "fill-next", n: 5 }).then((r) => { if (!r.ok) setText("batch", r.text, r.cls); }).catch(() => {});
+  chrome.runtime.sendMessage({ type: "fill-next", n: 5 }).then((r) => { if (!r.ok) setText("batch", r.text, r.cls); })
+    .catch((e) => {
+      if (!NO_WORKER.test(e.message)) return;
+      $("update").hidden = false;
+      setText("batch", "Press “Update the extension” above first, then open this window and try again.", "bad");
+      $("fill").disabled = $("fill-next").disabled = false;
+    });
 });
 chrome.storage.session.onChanged.addListener((c) => {
   if (!c.status) return;

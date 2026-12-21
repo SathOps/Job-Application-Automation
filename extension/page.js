@@ -17,6 +17,21 @@
   // Keka (Indian companies' careers pages). Its job / education rows are named "ExperienceDetails[0].companyName".
   const KEKA = /\.keka\.com$/i.test(location.hostname) || !!document.querySelector("#jobApplicationForm #imgCaptcha");
   const kekaRow = (el) => KEKA ? /^(Experience|Education)Details\[(\d+)\]\.(\w+)/.exec(el.name || "") : null;
+  // Its screening questions are named "screeningQuestions.<id>.answer" (a "select all" list: "….multipleAnswers.Option 0",
+  // one name per box). The question is a plain label above the choices, tied to nothing: read as "Yes / No" with no
+  // question, it was a blind guess (2026-12-20).
+  const kekaAsk = (el) => KEKA ? (/^screeningQuestions\.([\w-]+)\./.exec(el.name || "") || [])[1] || "" : "";
+  const kekaQuestion = (el) => {
+    const id = kekaAsk(el);
+    for (let n = id ? el.parentElement : null; n && n !== document.body; n = n.parentElement) {
+      const asked = [...n.querySelectorAll('[name^="screeningQuestions."]')];
+      if (asked.some((x) => kekaAsk(x) !== id)) return "";  // another question starts here
+      const l = [...n.querySelectorAll("label")].find((x) => !x.classList.contains("error") && !x.matches(".form-check-label") &&
+        !x.querySelector("input, select, textarea") && txt(x));
+      if (l) return txt(l);
+    }
+    return "";
+  };
   const kekaDate = (el) => KEKA && el.tagName === "INPUT" && /dateOf/i.test(el.name || "");
   // its boxes: "April 2026" in the rows, DD-MM-YYYY for a date of birth
   const kekaDateValue = (el, v) => {
@@ -145,6 +160,8 @@
   }
 
   function labelFor(el) {
+    const asked = kekaQuestion(el);
+    if (asked) return asked;
     const part = datePart(el);
     if (part) {  // "From Month", "To (Actual or Expected) Year"
       const name = dateFieldName(el);
@@ -252,6 +269,8 @@
   }
 
   function groupLabel(el) {
+    const asked = kekaQuestion(el);
+    if (asked) return asked;
     const fs = el.closest("fieldset");
     if (fs) {
       const lg = fs.querySelector("legend");
@@ -326,7 +345,7 @@
         const set = type === "checkbox" ? el.closest("fieldset") : null;
         const all = set ? [...set.querySelectorAll('input[type="checkbox"]')] : [];
         const gk = all.length > 1 && all.every((c) => c.name && norm(c.name) === norm(optionLabel(c))) ? `set:${mark(set)}`
-          : el.name || el.closest("fieldset")?.id || mark(el);
+          : kekaAsk(el) || el.name || el.closest("fieldset")?.id || mark(el);
         (groups[gk] = groups[gk] || []).push(el);
         continue;
       }
@@ -389,7 +408,7 @@
     }
     for (const els of Object.values(groups)) {
       const first = els[0];
-      const single = els.length === 1 && first.type === "checkbox";
+      const single = els.length === 1 && first.type === "checkbox" && !kekaQuestion(first);
       // a lone box with no words of its own (Ashby): the question above it is what you'd be agreeing to
       const words = single ? optionLabel(first) : "";
       const label = single && words && words !== first.value ? words : groupLabel(first) || words;
@@ -716,7 +735,69 @@
     for (let i = 0; i < 60 && (busy() || !done()); i++) await sleep(250);
     await sleep(600);
   }
-  // Its skills are added one at a time with the tick beside the box; the ones it read from your resume stay
+  // Keka's own resume reader guesses: projects turned into jobs, wrong dates, skills you don't have. It also replaces
+  // the job and education rows, so nothing of yours ever reached them (2026-12-20). Upload the resume first, then put
+  // back what each box held before, remove its skills, and leave one empty row per job and degree in your profile:
+  // the form is read again after this and filled from your profile only. Never on a form that already has a resume.
+  async function prepare({ resume, counts }) {
+    const form = document.querySelector("#jobApplicationForm") || document.body;
+    const box = document.querySelector("#resume-upload");
+    const uploaded = () => !!(document.querySelector('[name="resume.location"]') || {}).value;
+    if (!KEKA || !box || !resume || box.files?.length || uploaded()) return false;
+    const boxes = () => [...form.querySelectorAll("input, select, textarea")].filter((e) => !["file", "radio", "checkbox", "submit", "button"].includes(e.type) &&
+      !/^(resume|skills|additionalDocuments)[.[]|captcha|token/i.test(e.name || "") && e.id !== "resume" && !e.closest("#skills-container") && !kekaRow(e));
+    const before = new Map(boxes().map((e) => [e, e.value]));
+    const rowsOf = (kind) => [...document.querySelectorAll(`#${kind}Details > [id^="${kind}Details_"]`)];
+    const yours = { experience: rowsOf("experience").length, education: rowsOf("education").length };
+    const chips = () => [...document.querySelectorAll('#skills-container [id^="skill-"]:not([id$="-input-field"])')];
+    const hadSkills = chips().length;
+    putFile(box, resume);
+    await kekaParsed();
+    let last = -1;  // its rows arrive one by one
+    for (let i = 0, same = 0; i < 24 && same < 3; i++) {
+      const n = rowsOf("experience").length + rowsOf("education").length + chips().length;
+      same = n === last ? same + 1 : 0;
+      last = n;
+      await sleep(250);
+    }
+    for (const e of boxes()) {
+      if (before.has(e) && e.value !== before.get(e)) setNative(e, before.get(e));
+    }
+    for (let i = 0; !hadSkills && i < 80 && chips().length; i++) {
+      const kekaBin = chips()[0].querySelector('[onclick^="removeSkill"]');
+      if (!kekaBin) break;
+      kekaBin.click();
+    }
+    for (const [kind, want] of [["experience", counts?.["work experience"] || 0], ["education", counts?.education || 0]]) {
+      const kekaAdd = document.querySelector(`[onclick^="addNew${kind[0].toUpperCase()}${kind.slice(1)}Detail"]`);
+      if (!document.getElementById(`${kind}Details`)) continue;
+      for (const el of document.querySelectorAll(`#${kind}Details input, #${kind}Details textarea`)) {
+        if (el.type === "checkbox") { if (el.checked) el.click(); } else if (el.type !== "hidden" && el.value) setNative(el, "");
+      }
+      // they arrive in any order: by number, so what's left is always 0, 1, 2 and matches your profile's order
+      for (const row of rowsOf(kind)) {
+        if (Number(row.id.split("_")[1]) < Math.max(want, yours[kind])) continue;
+        const kekaBin = row.querySelector(`[onclick^="remove${kind[0].toUpperCase()}${kind.slice(1)}Details"]`);
+        if (kekaBin) kekaBin.click();
+        await sleep(30);
+      }
+      for (let i = 0; i < 6 && kekaAdd && rowsOf(kind).length < want; i++) {
+        const n = rowsOf(kind).length;
+        kekaAdd.click();
+        for (let w = 0; w < 20 && rowsOf(kind).length === n; w++) await sleep(150);
+        if (rowsOf(kind).length === n) break;
+      }
+    }
+    return true;
+  }
+  function putFile(el, resume) {
+    const dt = new DataTransfer();
+    dt.items.add(new File([Uint8Array.from(atob(resume.b64), (c) => c.charCodeAt(0))], resume.name, { type: "application/pdf" }));
+    el.files = dt.files;
+    el.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+  }
+  // Its skills are added one at a time with the tick beside the box; any already there stay
   function addKekaSkills(box, text) {
     const list = box.closest("#skills-container");
     if (!list || list.querySelectorAll('[id^="skill-"]').length) return;
@@ -739,12 +820,7 @@
           if (el.files?.length) { kept++; continue; }
           if (!resume || resume.name !== a.resume) continue;
           if (KEKA && el.id !== "resume-upload") continue;  // its second upload box is for the same file
-          const bytes = Uint8Array.from(atob(resume.b64), (c) => c.charCodeAt(0));
-          const dt = new DataTransfer();
-          dt.items.add(new File([bytes], resume.name, { type: "application/pdf" }));
-          el.files = dt.files;
-          el.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
-          el.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+          putFile(el, resume);
           filled++;
           if (KEKA) await kekaParsed();
         } else if (a.kind === "checkbox") {
@@ -872,6 +948,7 @@
       } else if (el.type === "radio" || el.type === "checkbox") {
         const set = el.type === "checkbox" && el.name && norm(el.name) === norm(optionLabel(el)) ? el.closest("fieldset") : null;
         const group = set ? [...set.querySelectorAll('input[type="checkbox"]')]
+          : kekaAsk(el) ? deepAll(document, `input[name^="screeningQuestions.${kekaAsk(el)}."]`)
           : el.name ? deepAll(document, `input[name="${CSS.escape(el.name)}"]`) : [el];
         value = group.filter((g) => g.checked).map(optionLabel).join("; ");
       } else if (el.tagName === "SELECT") {
@@ -956,5 +1033,5 @@
     return out;
   }
 
-  window.__jobAppFill = { scan, fill, readValues, addBlocks, emptyFieldReport, pageText: () => (document.body?.innerText || "").slice(0, 20000) };
+  window.__jobAppFill = { scan, fill, readValues, addBlocks, prepare, keka: KEKA, emptyFieldReport, pageText: () => (document.body?.innerText || "").slice(0, 20000) };
 })();

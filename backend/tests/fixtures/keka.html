@@ -14,19 +14,48 @@
 <div class="form-group"><label for="availability">Available To Join (in days) *</label><input id="availability" type="number" name="availability" required></div>
 <div class="form-group"><label for="locationPreference">Preferred Location</label><select id="locationPreference" name="standardFields.locationPreference.answer">
   <option disabled selected value="">Select an option</option><option value="Surat">Surat</option></select></div>
-<h4>Experience Details</h4>
-<div><label for="companyName_0">Company Name</label><input id="companyName_0" name="ExperienceDetails[0].companyName"></div>
-<div><label for="experienceDateOfJoining_0">Date of Joining</label><input id="experienceDateOfJoining_0" name="ExperienceDetails[0].dateOfJoining" readonly></div>
+<input type="file" id="resume-upload"><input type="hidden" name="resume.location">
+<h4>Experience Details</h4><div id="experienceDetails">
+<div id="experienceDetails_0"><a onclick="removeExperienceDetails(0)">x</a><div><label for="companyName_0">Company Name</label><input id="companyName_0" name="ExperienceDetails[0].companyName"></div>
+<div><label for="experienceDateOfJoining_0">Date of Joining</label><input id="experienceDateOfJoining_0" name="ExperienceDetails[0].dateOfJoining" readonly></div></div>
+</div><a onclick="addNewExperienceDetail()">+ Add Experience Details</a>
 <h4>Education Details</h4>
 <div><label for="degree_0">Course</label><input id="degree_0" name="EducationDetails[0].degree"></div>
 <div><label for="dateOfCompletion_0">End of Course</label><input id="dateOfCompletion_0" name="EducationDetails[0].dateOfCompletion" readonly></div>
 <div class="form-group"><label for="skills">Skills *</label><div id="skills-container"><div id="skills-list"></div>
   <div><input type="text" id="skills" required></div><span id="skillCheck">ok</span></div></div>
+<div class="validation"><label class="">This role is for Mumbai-based candidates only. Please confirm eligibility. <span class="text-danger">*</span></label>
+  <div class="input-container"><div class="form-check"><label class="form-check-label"><input type="radio" name="screeningQuestions.aaaa1111-0000-4000-8000-000000000001.answer" value="u1"> <span>Eligible</span></label></div>
+  <div class="form-check"><label class="form-check-label"><input type="radio" name="screeningQuestions.aaaa1111-0000-4000-8000-000000000001.answer" value="u2"> <span>Not Eligible</span></label></div></div><label class="error"></label></div>
+<div class="validation"><label class="">Do you have a personal laptop with a working webcam? <span class="text-danger">*</span></label>
+  <div class="input-container"><div class="form-check"><label class="form-check-label"><input type="radio" id="lapYes" name="screeningQuestions.aaaa1111-0000-4000-8000-000000000002.answer" value="u3"> <span>Yes</span></label></div>
+  <div class="form-check"><label class="form-check-label"><input type="radio" name="screeningQuestions.aaaa1111-0000-4000-8000-000000000002.answer" value="u4"> <span>No</span></label></div></div><label class="error"></label></div>
+<div class="validation"><label class="">Which of the following have you worked hands-on with? <span class="text-danger">*</span></label>
+  <div class="input-container"><div class="form-check"><label class="form-check-label"><input type="checkbox" id="tPython" name="screeningQuestions.aaaa1111-0000-4000-8000-000000000003.multipleAnswers.Option 0" value="t1"> <span>Python</span></label></div>
+  <div class="form-check"><label class="form-check-label"><input type="checkbox" id="tCobol" name="screeningQuestions.aaaa1111-0000-4000-8000-000000000003.multipleAnswers.Option 1" value="t2"> <span>COBOL</span></label></div></div><label class="error"></label></div>
+<div><input type="radio" id="lostYes" name="screeningQuestions.aaaa1111-0000-4000-8000-000000000004.answer" value="l1"><span>Yes</span>
+  <input type="radio" id="lostNo" name="screeningQuestions.aaaa1111-0000-4000-8000-000000000004.answer" value="l2"><span>No</span></div>
 <div><input type="checkbox" id="candidateConsent" name="candidateConsent"><label for="candidateConsent">By applying, you hereby accept the data processing terms under the Privacy Policy and give consent to processing of the data as part of this job application.</label></div>
 <img id="imgCaptcha" alt=""><input id="captcha" name="captcha" placeholder="Captcha">
 <button id="jobApplicationSubmitButton" type="submit" disabled>Apply Now</button>
 </form>
 <script>
+const row = (n, company = "") => { const d = document.createElement("div"); d.id = "experienceDetails_" + n;
+  d.innerHTML = `<a onclick="removeExperienceDetails(${n})">x</a><label for="companyName_${n}">Company Name</label><input id="companyName_${n}" name="ExperienceDetails[${n}].companyName">
+    <label for="experienceDateOfJoining_${n}">Date of Joining</label><input id="experienceDateOfJoining_${n}" name="ExperienceDetails[${n}].dateOfJoining" readonly>`;
+  d.querySelector("input").value = company; document.getElementById("experienceDetails").append(d); };
+let last = 0;
+window.addNewExperienceDetail = () => row(++last);
+window.removeExperienceDetails = (n) => document.getElementById("experienceDetails_" + n).remove();
+window.removeSkill = (n) => document.getElementById("skill-" + n).remove();
+// what Keka does after an upload: its resume reader fills the form with guesses, rows in any order
+document.getElementById("resume-upload").onchange = () => setTimeout(() => {
+  document.getElementsByName("resume.location")[0].value = "x"; firstName.value = "Guess"; locationPreference.value = "Surat";
+  document.getElementById("experienceDetails").innerHTML = ""; last = 3;
+  [2, 0, 3, 1].forEach((n, i) => setTimeout(() => row(n, "Guessed Project " + n), 60 * i));
+  const s = document.createElement("div"); s.id = "skill-0"; s.innerHTML = 'Guessed Skill<span onclick="removeSkill(0)">x</span>';
+  document.getElementById("skills-list").append(s);
+}, 100);
 skillCheck.onclick = () => { const d = document.createElement("div"); d.id = "skill-" + skills.value; d.textContent = skills.value;
   document.getElementById("skills-list").append(d); skills.value = ""; };
 </script></body></html>
