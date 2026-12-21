@@ -625,6 +625,38 @@ def test_two_applications_at_one_company_each_get_their_own_receipt(session, pro
     assert session.scalars(select(EmailRecord).order_by(EmailRecord.received_at.desc())).first().ignored
 
 
+def test_two_receipts_a_minute_apart_go_to_the_jobs_they_name(session, profile, sent):
+    """Astranis, 2026-12-19: both forms were filled before the first receipt, so the second looked like a repeat."""
+    now = utcnow()
+    one, two = (_app(session, profile, n=n, status=AppStatus.READY_TO_SUBMIT) for n in (1, 2))
+    one.job.title, two.job.title = "Backend Intern", "Enterprise Systems Intern"
+    one.filled_at, two.filled_at = now - timedelta(minutes=10), now - timedelta(minutes=9)
+    session.flush()
+    first = mail("Acme: Thank you for applying", "Thanks for the Backend Intern form.", mid="<r1@x>",
+                 when=now - timedelta(minutes=3))
+    repeat = mail(first.subject, first.body, mid="<r2@x>", when=now - timedelta(minutes=2))
+    second = mail(first.subject, "Thanks for the Enterprise Systems Intern form.", mid="<r3@x>", when=now)
+    sync.process(session, [first, repeat], profile)
+    assert (one.status, two.status) == (AppStatus.SUBMITTED, AppStatus.READY_TO_SUBMIT)  # a true repeat changes nothing
+    sync.process(session, [second], profile)
+    assert two.status == AppStatus.SUBMITTED
+
+
+@pytest.mark.parametrize(("subject", "body", "kind"), [
+    ("Acme Employment Application - thanks!", "We will review it.", "received"),
+    ("Your application to Acme", "Thank you for your interest. We are reviewing it and will be in touch.", "received"),
+    ("Your application to Acme", "Thank you. After review we will be in touch. Unfortunately, we have decided to move "
+     "forward with other candidates.", "rejected"),
+    ("Finish your application to Acme", "Thank you. We review every form and will be in touch.", "other"),
+    ("Security code for your application to Acme", "Thank you. We will review it and be in touch.", "other"),
+    ("Final step to complete your job application", "Thank you. We will review it and be in touch.", "other"),
+    ("Your application window is closing soon", "Thank you. We review every form and will be in touch.", "other"),
+    ("Third-party OAuth application added", "Thank you for using Acme.", "other"),
+])
+def test_receipts_that_never_say_received(subject, body, kind):
+    assert classify(mail(subject, body)) == kind
+
+
 def test_a_receipt_goes_to_the_job_it_names():
     cands = [Candidate(1, "Acme", "Software Engineering Intern 2027 (Zurich)", datetime(2026, 1, 1)),
              Candidate(2, "Acme", "Software Engineer Intern, AI Enablement (USA)", datetime(2026, 1, 2))]

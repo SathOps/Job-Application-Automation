@@ -49,6 +49,11 @@ RECEIVED = _rx(r"thank(s| you) for (applying|your application|your interest in)"
                r"we('ve| have) received your application", r"received your application", r"your application (to|for) .{0,80} (has been|was) (received|sent|submitted)",
                r"application was sent to", r"successfully applied", r"applied successfully",
                r"application (to|for) .{1,80}?(was |has been |is )?(successfully )?(submitted|sent|received)\b")
+# receipts that never say "received": "Employment Application - thanks!", or "thank you … we're reviewing … in touch"
+THANKS_SUBJECT = re.compile(r"\bapplication\b\W{1,5}(many )?thank(s| you)\b", re.I)
+UNFINISHED = re.compile(r"\b(finish|complete|continue|resume|incomplete|unfinished|final step|closing soon)\b", re.I)
+REVIEWING = (re.compile(r"\bthank(s| you)\b", re.I), re.compile(r"\breview(ing)?\b", re.I),
+             re.compile(r"\bin touch\b", re.I))
 # "You're shortlisted, now pay to register": pay-to-join schemes, never a real interview or offer
 PAY_TO_PROCEED = _rx(r"(registration|enrol?ment|processing|training|onboarding|security|confirmation|program(me)?) "
                      r"(fee|charges?|amount|cost)", r"pay (a |the |an )?(nominal |one[- ]time |small )?(fee|amount|charges?)",
@@ -149,6 +154,9 @@ def classify(mail: Mail) -> str:
         return "interview"
     if RECEIVED.search(head):
         return "received"
+    if re.search(r"\bapplication\b", mail.subject, re.I) and not UNFINISHED.search(mail.subject) and (
+            THANKS_SUBJECT.search(mail.subject) or all(rx.search(mail.body[:6000]) for rx in REVIEWING)):
+        return "received"
     return "other"
 
 
@@ -183,7 +191,7 @@ class Candidate:
     waiting: bool = False  # filled in before this email came, and no receipt for it yet
 
 
-def _title_rank(title: str, mail: Mail) -> int:
+def title_rank(title: str, mail: Mail) -> int:
     """How clearly the email names this job: 2 its full title, 1 its first words, 0 not at all. Whole words:
     "Engineer" once matched "Engineering", so Zurich's receipt went to another Pinterest job (2026-12-19)."""
     plain = lambda s: " ".join(re.findall(r"[a-z0-9]+", s.lower()))  # noqa: E731
@@ -228,7 +236,7 @@ def match(mail: Mail, candidates: list[Candidate]) -> tuple[int | None, str]:
         return None, "Matches more than one company; link it yourself"
     same_company = [c for _, c in scored if c.company.lower() == best[1].company.lower()]
     if len(same_company) > 1:  # several applications at one company: the one it names, else the one waiting for a receipt
-        ranks = {c.application_id: _title_rank(c.title, mail) for c in same_company}
+        ranks = {c.application_id: title_rank(c.title, mail) for c in same_company}
         top = max(ranks.values())
         named = [c for c in same_company if ranks[c.application_id] == top]
         if top and len(named) == 1:

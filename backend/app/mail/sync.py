@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session, selectinload
 from app import tracker
 from app.mail.deadline import find_deadline
 from app.mail.classify import (Candidate, classify, company_from_mail, company_tokens, is_ai_interview, match,
-                                title_from_mail)
+                                title_from_mail, title_rank)
 from app.mail.imap import GmailReader, Mail, gmail_settings
 from app.models import AppSetting, AppStatus, Application, ApplicationEvent, EmailRecord, Job, JobStatus, SubmitMode, utcnow
 from app.sources import strip_css
@@ -145,9 +145,13 @@ def resolve(session: Session, rec: EmailRecord, mail: Mail, cands: list[Candidat
     waiting = _waiting(session, rec) if rec.kind == "received" else {}
     pool = [replace(c, waiting=c.application_id in waiting) for c in cands] if waiting else cands
     dup = _duplicate_of(session, rec)
-    if dup is not None and any(a.filled_at > dup.received_at and dup.application_id != a.id and dup.application
-                               and a.job.company.lower() == dup.application.job.company.lower() for a in waiting.values()):
-        dup = None  # the same words, but for another form you sent to that company since
+    if dup is not None and dup.application:
+        # the same subject, but for another form at that company: one filled in since, or one this email names (two
+        # sent within a minute, Astranis 2026-12-19)
+        named = title_rank(dup.application.job.title, mail)
+        if any(a.id != dup.application_id and a.job.company.lower() == dup.application.job.company.lower()
+               and (a.filled_at > dup.received_at or title_rank(a.job.title, mail) > named) for a in waiting.values()):
+            dup = None
     if dup is not None:
         rec.application_id, rec.ignored, rec.match_note = dup.application_id, True, DUPLICATE_NOTE
         return None
