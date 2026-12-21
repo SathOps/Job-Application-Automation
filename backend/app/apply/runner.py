@@ -141,6 +141,15 @@ class ApplyContext:
         self.run.errors = [*(self.run.errors or []), msg[:300]][:50]
 
 
+def name_tab(page, job: Job) -> None:  # noqa: ANN001
+    """Start the tab's title with the company. Sites write only "Job Application for Design Intern", so with several
+    tabs open a security code ended up in another company's form (Stripe's in Landor's, 2026-12-20)."""
+    try:
+        page.evaluate("(t) => { document.title = t }", f"{job.company} – {job.title}")
+    except Exception:  # noqa: BLE001 - only a label: never a reason to lose a filled form
+        pass
+
+
 def process_application(ctx: ApplyContext, browser, app: Application):  # noqa: ANN001
     """Fill one application. Returns (outcome, page) — the page stays open only when the form is ready for you."""
     job = app.job
@@ -216,6 +225,7 @@ def process_application(ctx: ApplyContext, browser, app: Application):  # noqa: 
             else:
                 msg += f". Not auto-submitted: {held}"
         tracker.set_status(s, app, AppStatus.READY_TO_SUBMIT, msg)
+        name_tab(page, job)
         keep_open = True
         return Outcome.FILLED, page
     except Exception as exc:  # noqa: BLE001
@@ -373,6 +383,9 @@ def run_apply(factory: sessionmaker[Session], settings: Settings, *, run_id: int
                 if ctx.stalled.is_set() or (stop and stop.is_set()):
                     break
                 ctx.progress(f"Filling {n}/{len(apps)}: {app.job.company} – {app.job.title}")
+                old = open_pages.pop(app.id, None)  # filled again: its old tab (and that tab's code) is no use any more
+                if old is not None and not old.is_closed():
+                    old.close()
                 outcome, page = process_application(ctx, br, app)
                 if ctx.stalled.is_set() or ctx.closed:
                     break

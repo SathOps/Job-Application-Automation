@@ -148,6 +148,7 @@ def test_runner_submits_a_complete_form_and_records_it(browser, session, setting
     outcome, page = runner.process_application(ctx, browser, app2)
     assert outcome == runner.Outcome.FILLED and app2.status == AppStatus.READY_TO_SUBMIT
     assert page.evaluate("window.clicks") == 0
+    assert page.title() == "Acme – ML Intern 2"  # the company first, so each security code goes to its own form
     page.close()
 
 

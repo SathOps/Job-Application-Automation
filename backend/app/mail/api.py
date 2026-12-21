@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
@@ -13,7 +14,7 @@ from app.api import get_session, get_settings
 from app.config import Settings
 from app.mail.imap import gmail_settings
 from app.mail.sync import EMAIL_SOURCE, LABEL, apply_email
-from app.models import AppSetting, Application, EmailRecord, Notification
+from app.models import AppSetting, Application, ApplicationEvent, AppStatus, EmailRecord, Job, Notification
 from app.sources import strip_css
 from app.notify import notify
 from app.profile import load_profile_with_raw
@@ -163,8 +164,41 @@ def test_notification(session: Session = Depends(get_session), settings: Setting
     return {"sent": sent, "channels": row.channels if row else "", "error": row.error if row else None}
 
 
+def label_codes(session: Session, codes: list[dict]) -> list[dict]:
+    """Say which form each code is for. The email names only the company, so with several forms at one company you had
+    to guess (four Agoda codes in two minutes, 2026-12-19). The code arrives seconds before the app reports the form
+    as waiting for it. Codes of applications already sent, and older codes of a form filled again, are left out."""
+    norm = lambda x: "".join(ch for ch in (x or "").lower() if ch.isalnum())  # noqa: E731
+    if not codes:
+        return []
+    times = [datetime.fromisoformat(c["received_at"]).astimezone(UTC).replace(tzinfo=None) for c in codes]
+    waits = session.execute(
+        select(ApplicationEvent.id, ApplicationEvent.at, Application, Job).join(Application, ApplicationEvent.application_id == Application.id)
+        .join(Job, Application.job_id == Job.id)
+        .where(ApplicationEvent.at >= min(times) - timedelta(seconds=30), ApplicationEvent.message.contains("emailed you a security code"))
+    ).all()
+    pairs = sorted((abs((at - when).total_seconds()), i, eid) for i, (c, when) in enumerate(zip(codes, times, strict=True))
+                   for eid, at, _, job in waits
+                   if -10 <= (at - when).total_seconds() <= 60 and norm(c["company"]) and
+                   (norm(job.company).startswith(norm(c["company"])) or norm(c["company"]).startswith(norm(job.company))))
+    mine: dict[int, int] = {}
+    for _, i, eid in pairs:
+        if i not in mine and eid not in mine.values():
+            mine[i] = eid
+    forms = {eid: (app, job) for eid, _, app, job in waits}
+    out, seen = [], set()
+    for i, c in enumerate(codes):  # newest first
+        app, job = forms[mine[i]] if i in mine else (None, None)
+        if app is not None and (app.status != AppStatus.READY_TO_SUBMIT or app.id in seen):
+            continue
+        if app is not None:
+            seen.add(app.id)
+        out.append({**c, "title": job.title if job else None})
+    return out
+
+
 @router.get("/codes")
-def security_codes() -> dict:
+def security_codes(session: Session = Depends(get_session)) -> dict:
     """Codes job sites emailed you in the last hour, read live from your inbox (never saved, never typed in)."""
     from app.mail.codes import recent_codes
     from app.mail.imap import GmailReader
@@ -173,7 +207,7 @@ def security_codes() -> dict:
     if not cfg.get("address") or not cfg.get("password"):
         return {"codes": [], "error": "Gmail isn't connected"}
     try:
-        return {"codes": recent_codes(GmailReader(cfg["address"], cfg["password"]))}
+        return {"codes": label_codes(session, recent_codes(GmailReader(cfg["address"], cfg["password"])))}
     except Exception as exc:  # noqa: BLE001
         return {"codes": [], "error": str(exc).splitlines()[0][:200]}
 

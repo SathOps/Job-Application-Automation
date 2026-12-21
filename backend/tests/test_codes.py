@@ -50,3 +50,37 @@ def test_codes_are_never_stored_or_typed():
     src = inspect.getsource(codes)
     assert "session" not in src and ".add(" not in src and "commit" not in src   # nothing saved
     assert ".fill(" not in src and ".type(" not in src                           # nothing typed
+
+
+def test_each_code_names_the_form_it_is_for(session, profile):
+    from app import tracker
+    from app.mail.api import label_codes
+    from app.models import ApplicationEvent, AppStatus
+
+    t = datetime(2026, 12, 19, 15, 24, 0)
+    apps = []
+    for i, title in enumerate(["Back-end Intern", "Data Intern", "Full-stack Intern"]):
+        job, _ = tracker.upsert_job(session, source="greenhouse", external_id=f"acme:{i}", url=f"https://x.test/{i}", company="Acme", title=title)
+        app = tracker.create_application(session, job, profile)
+        app.status = AppStatus.READY_TO_SUBMIT
+        app.events.append(ApplicationEvent(kind="status", at=t + timedelta(seconds=30 * i + 2), message="Auto-submit stopped: The site emailed you a security code: …"))
+        apps.append(app)
+    code = lambda name, secs, company="Acme": {"company": company, "code": name, "subject": "",  # noqa: E731
+                                               "received_at": (t + timedelta(seconds=secs)).replace(tzinfo=UTC).isoformat()}
+    codes = [code("other", 61, "Nuro"), code("c2", 60), code("c1", 30), code("c0", 0)]
+    got = lambda cs=codes: [(c["code"], c["title"]) for c in label_codes(session, cs)]  # noqa: E731
+    session.flush()
+    assert got() == [("other", None), ("c2", "Full-stack Intern"), ("c1", "Data Intern"), ("c0", "Back-end Intern")]
+    apps[1].status = AppStatus.SUBMITTED       # sent: its code is no use any more
+    apps[0].events.append(ApplicationEvent(kind="status", at=t + timedelta(seconds=122), message="The site emailed you a security code"))
+    session.flush()
+    assert got([code("new", 120), *codes]) == [("new", "Back-end Intern"), ("other", None), ("c2", "Full-stack Intern")]
+
+
+def test_a_form_filled_again_closes_its_old_tab():
+    import inspect
+
+    from app.apply import runner
+
+    src = inspect.getsource(runner.run_apply)
+    assert src.index("open_pages.pop(app.id") < src.index("process_application(ctx, br, app)")

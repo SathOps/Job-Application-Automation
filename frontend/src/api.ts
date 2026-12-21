@@ -326,7 +326,7 @@ export const api = {
   queue: () => request<Application[]>("/api/queue"),
   applyStatus: () => request<ApplyStatus>("/api/apply/status"),
   securityCodes: () =>
-    request<{ codes: { company: string; code: string; received_at: string; subject: string }[]; error?: string }>(
+    request<{ codes: { company: string; code: string; received_at: string; subject: string; title: string | null }[]; error?: string }>(
       "/api/mail/codes",
     ),
   applySettings: (body: { batch_size?: number }) =>

@@ -104,11 +104,14 @@ function SecurityCodes() {
   return (
     <div className="mt-3 rounded-lg border border-line p-3">
       <p className="text-xs font-medium text-ink">Security codes from your inbox (last hour)</p>
-      <p className="text-xs text-ink-3">Paste each into its company's tab, then press Submit there.</p>
+      <p className="text-xs text-ink-3">Each works only in its own form: match the company and job to the tab's name, paste it there, then press Submit. A few wrong tries lock the form; press Fill again for a new code.</p>
       <ul className="mt-2 divide-y divide-line">
         {codes.map((c) => (
           <li key={c.company + c.code} className="flex items-center gap-3 py-1.5">
-            <span className="min-w-0 flex-1 truncate text-sm text-ink">{c.company}</span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-medium text-ink">{c.company}</span>
+              {c.title && <span className="block text-xs text-ink-2">{c.title}</span>}
+            </span>
             <code className="tabular select-all rounded bg-accent-soft px-2 py-0.5 font-mono text-sm text-ink">{c.code}</code>
             <button
               type="button"
