@@ -10,6 +10,7 @@ Order, for every field:
 from __future__ import annotations
 
 import json
+import logging
 import re
 from dataclasses import dataclass
 from datetime import date
@@ -21,6 +22,8 @@ from sqlalchemy.orm import Session
 from app import tracker
 from app.apply.formscan import Field
 from app.profile import Profile, ai_safe_view
+
+log = logging.getLogger(__name__)
 
 MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
           "November", "December"]
@@ -58,6 +61,8 @@ HEAR_ANSWER = ["Other", "Others", "Other (please specify)", "Other:", "Other sou
                # forms with no "Other" (Agoda, Samsung: the dropdown failed): the closest honest source
                "Company Website", "Company careers page", "Careers Page", "Career Site", "Company Career Site",
                "Website", "Job Board", "Online job board", "Internet"]
+# "GitHub", "LinkedIn Profile URL": your link. Not "Which tools have you used, such as GitHub Copilot?"
+ASKS_LINK = re.compile(r"url|link\b|links\b|profile|handle|username|account|portfolio|website|repo|^\W*[\w ./()*&,-]{0,45}$", re.I)
 # Written for one company ("What interests you about working for this company?"): never saved and reused elsewhere
 COMPANY_SPECIFIC = re.compile(r"this company|our company|about us\b|join us|work(ing)? (for|at|with) (us|this)|"
                               r"interests? you about|piques|your interest in|why (do you want|are you interested|would you like)|why .{0,40}\?\s*$|"
@@ -76,6 +81,11 @@ STANDING = re.compile(r"expected (annual |yearly )?(ctc|salary|compensation|pay|
                       r"(desired|expected) (salary|pay|compensation)|compensation expectation|notice period|relocat|"
                       r"authori[sz]ed to work|work authori[sz]ation|right to work|eligible to work|legally (allowed|permitted)",
                       re.I)
+
+
+def unreadable(label: str) -> bool:
+    """The question's words weren't found: only an internal code, or one of its own options, is left."""
+    return bool(UNREADABLE.match(label or ""))
 
 
 def never_banked(label: str) -> bool:
@@ -130,6 +140,15 @@ PLACE_BOX = re.compile(r"^(your |current |your current )?(location|city)( \(city
 # agreements only you can accept: never ticked, never left to the AI (an answer you saved for one still counts)
 BINDING = re.compile(r"arbitrat|class action|\bai (usage |use )?policy|read the above|non-?disclosure|\bnda\b|"
                      r"my own (experience|thinking|words|work|writing)|(without|not use[d]?) (the use of )?\bai\b", re.I)
+# Questions only you can settle: the AI never answers them, however they're worded (Keka forms, 2026-12-20)
+YOURS = re.compile(r"\b(based|local) (candidates?|applicants?|residents?) only|only (for |open to )?(\w+[- ])?(based|local) (candidates?|applicants?)|"
+                   r"laptop.{0,30}(config|spec|model|processor|\bram\b)|(config|spec)\w*.{0,20}laptop|"
+                   r"wi-?fi|broadband|internet (connection|speed)|employee (code|id)\b|how do you know the candidate|"
+                   r"^communication (&|and) clarity|(hours|hrs).{0,40}(daily|per day|a day|per week|a week|weekly)|"
+                   r"background (verification|check)|freelanc", re.I)
+# A code the site uses inside its page ("screeningQuestions.93ff….answer"), read where a question should be. Nobody
+# can answer it, so it's left to you: never guessed, never saved as a question.
+UNREADABLE = re.compile(r"^\s*(\S*[0-9a-f]{8}-[0-9a-f]{4}-\S*|\S+\[\d+\]\S*|\S*[._\-]\d{5,}\S*|[a-z]+[A-Z]\w*\.\S+|([Yy]es|[Nn]o)(\s*/\s*([Yy]es|[Nn]o))?)\s*\*?\s*$")
 COLLEGE_BOX = re.compile(r"^(school|college|university|institution)( name)?\W*$", re.I)
 
 
@@ -222,7 +241,8 @@ class AnswerEngine:
     def ai_choose(self, f: Field) -> Answer | None:
         """No saved answer or profile rule fits this list's real options: let the AI pick what's true for you."""
         label = f.clean_label
-        if not self.writer or not f.options or SENSITIVE.search(label) or NO_AI.search(label) or BINDING.search(label):
+        if not self.writer or not f.options or SENSITIVE.search(label) or NO_AI.search(label) or BINDING.search(label) \
+                or YOURS.search(label) or unreadable(label):
             return None
         picks = self.writer.choose(label, f.options, self.job, multi=f.kind == "checkbox_group")
         self.ai_calls = self.writer.calls
@@ -233,12 +253,12 @@ class AnswerEngine:
     @staticmethod
     def _no_ai(label: str) -> bool:
         """Site warnings, search boxes and place boxes ("Primary location") never get AI-written text."""
-        return bool(NO_AI.search(label) or (NO_AI_PLACE.search(label) and not QUESTIONISH.search(label)))
+        return bool(NO_AI.search(label) or YOURS.search(label) or (NO_AI_PLACE.search(label) and not QUESTIONISH.search(label)))
 
     def see(self, fields: list[Field]) -> None:
         """Look at the whole form first: a Middle name field changes what goes in First name."""
         self.has_middle = self.has_middle or any(MIDDLE.search(f.clean_label) for f in fields)
-        self.has_scale_box = self.has_scale_box or any(SCALE.search(f.clean_label) and not FOUR_SCALE.search(f.clean_label)
+        self.has_scale_box = self.has_scale_box or any(SCALE.search(f.clean_label) and not re.search(r"\b(4|5|10)(\.0+)?\b", f.clean_label)
                                                         for f in fields)
         # which school level each repeated block is: its heading, else what its Education Type shows, else order
         prev: list[str] = []
@@ -286,6 +306,8 @@ class AnswerEngine:
             return Answer(self.ident.full_name, "profile")
         if SENSITIVE.search(label):
             return None  # you type these yourself; the app never stores or fills them
+        if unreadable(label):
+            return None  # its question wasn't found: any answer would be a guess
         block = self._block(f, label)
         if block is not None:
             return block
@@ -339,6 +361,11 @@ class AnswerEngine:
             wants = (rule.value.get("want") or []) if isinstance(rule.value, dict) else rule.value
             if isinstance(wants, (str, list)) and choose_option(f.options, wants):
                 return rule
+        # asked again for this company with this very list: your pick, also for visa questions, which are never
+        # answered from another company's (Waymo asked "If yes, what kind?" a second time, 2026-12-20)
+        mine = tracker.known_answer(self.session, tracker.question_at(f.clean_label, self.job.company))
+        if mine and choose_option(f.options, mine):
+            return Answer(mine, "answer_bank")
         return self.ai_choose(f)
 
     # ------------------------------------------------------------------ helpers
@@ -410,6 +437,37 @@ class AnswerEngine:
             here = [w for w in re.findall(r"[a-z]{4,}", (self.job.location or "").lower()) if w not in ("india", "remote", "hybrid")]
             fits = [o for o in f.options if any(w in o.lower() for w in here) and not re.search(r"\bnot\b|unavailable", o, re.I)]
             return P(fits[0], "You'd travel to the job's city") if fits else None
+        return None
+
+    def _screening(self, f: Field, L: str) -> Answer | None:
+        """Short screening questions on Indian careers pages (Keka, 2026-12-20), answered from your profile only."""
+        P = lambda v, note=None: Answer(v, "profile", note)  # noqa: E731
+        yes_no = f.kind in ("select", "combobox", "radio")
+        text = f.kind in ("text", "textarea")
+        # tools you've used: only the ones in your profile are ticked
+        if f.kind == "checkbox_group" and re.search(
+                r"(which|select|tick|check|choose).{0,60}(worked|work with|hands[- ]on|used|familiar|experience|know|proficient|skills?|tools|technolog)", L):
+            mine = [o for o in f.options if self._knows(o)]
+            return P(mine, "Only what's in your skills") if mine else None
+        if yes_no and re.search(r"^have you (worked on|built|done|completed|developed) (any |an? )?(ai|ml|ai ?[/&] ?ml|machine learning|"
+                                r"deep learning|data science)\b.{0,20}projects?\W*$", L) and self.raw.get("projects"):
+            return self._yn(f, True, "Your projects")
+        if yes_no and re.search(r"^(are you |would you be )?(willing|ready|open|able|comfortable)( to|ness to)? (move|shift|moving|shifting) to\b", L):
+            return self._yn(f, True, "Open to relocation")
+        if text and re.search(r"^when (can|could|will|would) you .{0,20}(join|start)\b", L):
+            return P("Immediately", "Available immediately")
+        if text and re.search(r"^(which|what) (course|degree|program(me)?)\b.{0,30}(pursuing|studying|enrolled|doing)", L):
+            degree, branch = str(self.edu.get("degree") or ""), str(self.edu.get("branch") or self.edu.get("field") or "")
+            full = degree if not branch or branch.lower() in degree.lower() else f"{degree} {branch}"
+            return P(full) if full.strip() else None
+        if text and re.search(r"^(college|university|institute|institution) (full )?name\b", L) and self._college()[0]:
+            return P(self._college()[0])
+        if f.kind in ("text", "number") and re.search(r"^(esops?|rsus?|stock options?)\b", L):
+            return P("0")
+        # filled in by whoever referred you, or by the interviewer: not for you
+        if not f.required and re.search(r"^how do you know the candidate|^communication (&|and) clarity|referrer|^reference by|"
+                                        r"employee (code|id)\b", L):
+            return Answer("SKIP", "profile", "For the person who referred you: left empty")
         return None
 
     def _skill_rating(self, f: Field, L: str) -> Answer | None:
@@ -1132,7 +1190,7 @@ class AnswerEngine:
                    r"(select|enter|provide|specify|mention) your|your)\s+", "", label.lower()).strip()
         i, links = self.ident, self.ident.links
         P = lambda v, note=None: Answer(v, "profile", note)  # noqa: E731
-        indian = self._work_history(f, L)
+        indian = self._work_history(f, L) or self._screening(f, L)
         if indian is not None:
             return indian
         generic = self._generic(f, label)
@@ -1337,9 +1395,9 @@ class AnswerEngine:
             return P([i.pronouns or "he/him", "He/Him", "He / Him", "he/him/his"])
 
         # --- links
-        if "linkedin" in L:
+        if "linkedin" in L and ASKS_LINK.search(L):
             return P(links.linkedin) if links.linkedin else None
-        if re.search(r"github", L):
+        if re.search(r"github(?! (copilot|actions))", L) and ASKS_LINK.search(L):
             return P(links.github) if links.github else None
         if "leetcode" in L:
             return P(links.leetcode) if links.leetcode else None
@@ -1400,7 +1458,7 @@ class AnswerEngine:
             return P("Yes")
         if re.search(r"are you (at least )?18|over (the age of )?18|of legal age", L):
             return P("Yes")
-        if re.search(r"laptop|internet connection", L):
+        if (f.kind not in ("text", "textarea") or re.match(r"(do|have|are) you", L)) and re.search(r"laptop|internet connection", L):
             return P("Yes")
 
         # --- education
@@ -1455,12 +1513,14 @@ class AnswerEngine:
             if cg is None:
                 return None
             return P(f"{float(cg) / float(scale) * 4:.2f}", "your CGPA converted to a 4.0 scale")
-        if re.search(r"c?gpa.{0,12}(out of|scale|max(imum)?)|(out of|scale|max(imum)?).{0,12}c?gpa|^out of$", L):
+        # "CGPA scale": 10. "CGPA (out of 10)", "CGPA (0-10 scale)": the scale is given, so they want your CGPA
+        if re.search(r"c?gpa.{0,12}(out of|scale|max(imum)?)|(out of|scale|max(imum)?).{0,12}c?gpa|^out of$", L) and \
+                not re.search(r"\b10(\.0+)?\b", L):
             return P(str(self.edu.get("cgpa_scale", 10)))
         if re.search(r"percent", L) and "class" not in L:
             pct = self.edu.get("percentage")  # a CGPA is never passed off as a percentage
             return P(str(pct)) if pct is not None else None
-        if re.search(r"gpa|cgpa|grade|percentage|aggregate", L) and "class" not in L:
+        if re.search(r"gpa|cgpa|grade|percentage|aggregate|degree result|expected result", L) and "class" not in L:
             cg = self.edu.get("cgpa")
             if cg is None:
                 return None
@@ -1476,6 +1536,11 @@ class AnswerEngine:
                 return P(month)
             if f.kind == "date":
                 return P(f"{year}-{MONTHS.index(month) + 1:02d}-01" if month else None)
+            if f.options and f.kind in ("select", "radio") and not any(year and year in o for o in f.options):
+                from app.apply.fill import other_option
+
+                other = other_option(f.options)  # "Passout batch: 2026 / 2025 / Others"
+                return P(other, f"You graduate in {year}") if other else None
             if "year" in L or f.kind in ("select", "combobox", "radio", "number"):
                 return P([year, f"{month} {year}", f"Spring {year}", f"Spring/Summer {year}"])
             return P(f"{month} {year}".strip())
@@ -1537,6 +1602,8 @@ class AnswerEngine:
                      r"compensation)|compensation expectation|stipend expectation|what are you looking for in (terms of )?"
                      r"(salary|compensation)", L):
             return P(self._pay(f, L))
+        if re.search(r"notice", L) and re.search(r"remark|comment", L) and f.kind in ("text", "textarea"):
+            return P("Final-year student: available immediately, no notice period")
         if re.search(r"notice period|serving notice", L):
             days = str(self.forms.get("notice_period_days", 0))
             # "0" also matches "None", "Immediate", "No notice period", "0-15 days" (choose_option knows zero)
@@ -1643,6 +1710,9 @@ First classify the question:
   availability for shifts or travel, a yes/no not covered, salary history, personal circumstances…). For novel,
   return an empty answer: the candidate will answer it themselves.
 
+Asked which tools, models or technologies you've used: name only ones the profile lists. If the question names a tool
+the profile doesn't, say nothing about using it. Never claim results, users, clients, awards or dates that aren't there.
+
 Keep within the length limit. No placeholders like [Company]. No markdown.
 
 CANDIDATE PROFILE AND STORED ANSWERS:
@@ -1663,6 +1733,27 @@ class _Chosen(BaseModel):
     choice: list[str]
 
 
+TOOLS = re.compile(r"(?<![\w.])(docker|kubernetes|k8s|terraform|ansible|jenkins|aws|amazon web services|azure|gcp|google cloud|"
+                   r"sagemaker|bedrock|vertex ai|databricks|snowflake|spark|pyspark|hadoop|kafka|airflow|dbt|tableau|power bi|"
+                   r"looker|crewai|autogen|llamaindex|langfuse|langsmith|langgraph|n8n|zapier|supabase|firebase|pinecone|weaviate|"
+                   r"qdrant|milvus|cursor|windsurf|github copilot|copilot|lovable|replit|v0|angular|vue|next\.js|nest\.js|django|"
+                   r"spring boot|spring|laravel|php|asp\.net|\.net|c#|golang|rust|kotlin|swift|flutter|graphql|redis|elasticsearch|"
+                   r"oracle|salesforce|figma|photoshop|mlflow|kubeflow|dvc|wandb|jax|keras|xgboost|yolo\w*|selenium|playwright)(?!\w)", re.I)
+CLAIMS = re.compile(r"\b(i|i've|i'm|my|me)\b.*\b(us(e|ed|ing)|built|build|work(ed|ing)?|experience|deploy\w*|proficient|skilled|"
+                    r"hands[- ]on|familiar|develop\w*|integrat\w*|train\w*|implement\w*|creat\w*|know)\b", re.I | re.S)
+DENIES = re.compile(r"\b(haven't|have not|not yet|never|don't|do not|no experience|eager|excited|keen|want|look(ing)? forward|hope|learn)\b", re.I)
+
+
+def invented_tools(answer: str, facts: str) -> list[str]:
+    """Tools an AI-written answer says you've used that your profile (lowercase text) never mentions."""
+    out = []
+    for sentence in re.split(r"(?<=[.!?])\s+", answer.replace("’", "'")):
+        if CLAIMS.search(sentence) and not DENIES.search(sentence):
+            out += [t for t in (m.group(0).lower() for m in TOOLS.finditer(sentence))
+                    if not re.search(rf"(?<![\w.]){re.escape(t)}(?!\w)", facts)]
+    return list(dict.fromkeys(out))
+
+
 class AnswerWriter:
     """Writes open-ended answers with Gemini, sharing the same free-tier daily budget as the job matcher."""
 
@@ -1680,6 +1771,7 @@ class AnswerWriter:
         safe = ai_safe_view(raw_profile)
         keep = {k: safe.get(k) for k in ("education", "experience", "projects", "skills", "achievements", "answers",
                                          "spoken_languages")}
+        self.facts = json.dumps(keep, ensure_ascii=False, default=str).lower()
         self.system = WRITER_SYSTEM.format(profile=json.dumps(keep, ensure_ascii=False, default=str))
         self.chooser_system = CHOOSER_SYSTEM.format(profile=json.dumps(keep, ensure_ascii=False, default=str))
 
@@ -1730,7 +1822,7 @@ class AnswerWriter:
         try:
             resp = self.client.models.generate_content(
                 model=self.model, contents=prompt,
-                config=types.GenerateContentConfig(system_instruction=self.system, temperature=0.4,
+                config=types.GenerateContentConfig(system_instruction=self.system, temperature=0.2,
                                                    response_mime_type="application/json", response_schema=_Written))
         except errors.ClientError as exc:
             usage.requests += 1
@@ -1743,5 +1835,8 @@ class AnswerWriter:
         self.session.flush()
         out = resp.parsed or _Written.model_validate_json(resp.text or '{"category":"novel","answer":""}')
         if out.category == "novel" or not out.answer.strip():
+            return None
+        if out.category != "knowledge" and (made_up := invented_tools(out.answer, self.facts)):
+            log.info("AI answer dropped: it claims %s, which isn't in your profile", ", ".join(made_up))
             return None
         return out.answer.strip()[:limit]

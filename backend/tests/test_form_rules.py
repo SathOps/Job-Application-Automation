@@ -742,3 +742,43 @@ def test_preferred_location_once_the_list_is_open(session):
     from app.apply.fill import choose_option
 
     assert choose_option(["Pune", "Others"], _at(session, "India - Pune", "What is your preferred location?", "combobox", ["Pune", "Others"])) == "Pune"
+
+
+@pytest.mark.parametrize("label,kind,options,want", [
+    ("B.Tech CGPA (Enter CGPA (0-10 scale))", "number", [], "8.0"),                   # was 10: the scale, not your score
+    ("CGPA (out of 10)", "number", [], "8.0"),
+    ("CGPA scale", "number", [], "10"),
+    ("B.Tech Passout Batch", "select", ["2026", "2025", "Others"], "Others"),         # you graduate in 2027
+    ("Are you willing to move to Kolkata?", "select", ["Yes", "No"], "Yes"),
+    ("When can you tentatively join date for the internship?", "text", [], "Immediately"),
+    ("ESOPS (if any)", "number", [], "0"),
+    ("How do you know the candidate?", "select", ["Worked together", "Not at all"], "SKIP"),
+    ("Please specify your laptop configuration.", "textarea", [], None),              # was "Yes"
+    ("This role is for Mumbai-based candidates only. Please confirm eligibility.", "radio", ["Eligible", "Not Eligible"], None),
+])
+def test_keka_screening_answers(engine, label, kind, options, want):
+    engine.edu = {**engine.edu, "end": "2027-05", "cgpa": 8.0, "cgpa_scale": 10}
+    got = engine.answer(Field(key="k", label=label, kind=kind, required=False, options=options))
+    value = got.value if got else None
+    assert (value[0] if isinstance(value, list) else value) == want
+
+
+def test_github_copilot_is_not_your_github_link(engine):
+    f = Field(key="k", label="Which AI coding tools have you used, such as Cursor or GitHub Copilot, and how have you used them?", kind="text", required=True)
+    assert engine.answer(f) is None
+    assert "github.com" in engine.answer(Field(key="k", label="GitHub Profile", kind="text", required=False)).value
+
+
+def test_the_ai_never_picks_what_only_you_know(engine):
+    class Guesser:
+        calls = 0
+
+        def choose(self, *a, **k):
+            return ["Yes"]
+
+    engine.writer = Guesser()
+    pick = lambda label: engine.ai_choose(Field(key="k", label=label, kind="radio", required=True, options=["Yes", "No"]))  # noqa: E731
+    for label in ("screeningQuestions.93ff8a10-1111-4222-8333-444455556666.answer", "Yes", "Consent for background verification",
+                  "Do you have a stable, high-speed Wi-Fi connection at home?", "This role is for Pune-based candidates only"):
+        assert pick(label) is None
+    assert pick("Have you built a full AI app?").value == "Yes"

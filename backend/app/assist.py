@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app import families, openness, tracker
 from app.api import get_session, get_settings
-from app.apply.answers import SENSITIVE, AnswerEngine, AnswerWriter, JobContext, never_banked
+from app.apply.answers import SENSITIVE, AnswerEngine, AnswerWriter, JobContext, never_banked, unreadable
 from app.apply.fill import choose_option, other_option
 from app.apply.formscan import Field, strip_noise
 from app.apply.platforms import TAB_SOURCES, apply_url, fill_method
@@ -32,7 +32,7 @@ from app.models import AppSetting, AppStatus, Application, Job, JobStatus, utcno
 from app.profile import Profile, load_profile_with_raw
 
 router = APIRouter(prefix="/api/assist")
-EXTENSION_VERSION = "0.3.0"
+EXTENSION_VERSION = "0.4.0"
 
 
 # ----------------------------------------------------------------------------- page ↔ application matching
@@ -370,7 +370,8 @@ def answers(body: AnswersIn, request: Request, session: Session = Depends(get_se
 
     if app and unresolved:
         for u in unresolved:
-            if u["label"] and not never_banked(u["label"]) and not NOT_A_QUESTION.match(u["label"]):
+            if u["label"] and not never_banked(u["label"]) and not NOT_A_QUESTION.match(u["label"]) \
+                    and not unreadable(u["label"]):
                 opts = next((x.options for x in body.fields if x.key == u["key"]), None)
                 tracker.ask(session, u["label"], options=opts, application=app)
     return {
@@ -403,7 +404,7 @@ def learn(body: LearnIn, session: Session = Depends(get_session)) -> dict:
         label = strip_noise(label)
         if not label or not value or len(label) > 1000 or SENSITIVE.search(label):
             continue  # IDs, bank details and secrets are never remembered
-        if never_banked(label):
+        if never_banked(label) or unreadable(label):
             continue  # per-company essays, per-country visa answers and "how did you hear" are never reused
         q = tracker.record_question(session, label)
         tracker.answer_question(session, q, value[:8000])

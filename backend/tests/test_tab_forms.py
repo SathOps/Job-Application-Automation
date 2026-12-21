@@ -259,3 +259,23 @@ def test_a_long_list_is_seen_to_its_end(browser):  # noqa: F811
     res = fill_combobox(page, Field(key="#b", label="State", kind="combobox", id="b"), "none")
     assert not res.ok and res.options[-1] == "Outside the US"
     page.close()
+
+
+def test_a_visa_question_answered_for_this_company_is_not_asked_again(session, profile):
+    """Waymo, 2026-12-20: "If yes, what kind?" was answered "Other", then asked again."""
+    from app import tracker
+    from app.apply.answers import Answer, never_banked
+    from app.apply.fill import choose_option
+    from app.apply.formscan import Field
+    from app.models import Question, QuestionStatus
+
+    label = "If yes, what kind? (If you do not require work authorization sponsorship please select Not Applicable.)"
+    assert never_banked(label)
+    for company, answer in (("Waymo", "Other"), (None, "Not applicable")):
+        text = tracker.question_at(label, company) if company else label
+        session.add(Question(key=tracker.normalize_question(text), text=text, answer=answer, status=QuestionStatus.ANSWERED))
+    session.flush()
+    f = Field(key="#v", kind="combobox", label=label, required=True, options=["CPT", "OPT", "J-1", "Other", "Not applicable"])
+    tried = Answer("Yes", "profile")
+    assert choose_option(f.options, _engine(session, "Waymo").other_choice(f, tried).value) == "Other"
+    assert _engine(session, "Elsewhere Inc").other_choice(f, tried) is None  # never another company's answer
