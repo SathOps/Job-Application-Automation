@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterator
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -141,13 +142,11 @@ def stats(days: int = Query(30, ge=7, le=365), session: Session = Depends(get_se
     submitted_total = sum(by_status[s.value] for s in SENT_STATUSES)
     responses = by_status["interview"] + by_status["offer"] + by_status["rejected"]
 
-    start = (utcnow() - timedelta(days=days - 1)).date()
-    rows = session.execute(
-        select(func.date(Application.submitted_at), func.count())
-        .where(Application.submitted_at.is_not(None), func.date(Application.submitted_at) >= start.isoformat())
-        .group_by(func.date(Application.submitted_at))
-    ).all()
-    per_day_map = {str(d): n for d, n in rows}
+    # your days, not UTC's: one sent at 00:03 counts for the new day (times are stored as naive UTC)
+    start = (datetime.now() - timedelta(days=days - 1)).date()
+    sent = session.scalars(select(Application.submitted_at).where(
+        Application.submitted_at >= utcnow() - timedelta(days=days + 1)))
+    per_day_map = Counter(at.replace(tzinfo=UTC).astimezone().date().isoformat() for at in sent)
     per_day = [
         DayCount(date=(start + timedelta(days=i)).isoformat(),
                  count=per_day_map.get((start + timedelta(days=i)).isoformat(), 0))

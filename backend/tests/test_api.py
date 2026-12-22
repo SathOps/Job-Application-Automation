@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from app import tracker
-from app.models import AppStatus
+from app.models import Application, AppStatus
 from app.profile import load_profile
 from tests.conftest import FIXTURE_PROFILE
 
@@ -42,6 +42,28 @@ def test_stats(client):
     assert body["response_rate"] == 1.0
     assert len(body["per_day"]) == 7 and body["per_day"][-1]["count"] == 1
     assert [f["key"] for f in body["by_family"]] == ["ai_ml_engineer", "software_engineer"]
+
+
+def test_applied_per_day_uses_your_days(client, monkeypatch):
+    """One sent at 00:03 in India is still the day before in UTC, and was drawn on yesterday's bar (2026-12-23)."""
+    import time
+    from datetime import UTC, datetime, timedelta
+
+    monkeypatch.setenv("TZ", "Asia/Kolkata")
+    time.tzset()
+    try:
+        ids = _seed(client)
+        s = client.app_state.session_factory()
+        midnight = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).astimezone(UTC).replace(tzinfo=None)
+        s.get(Application, ids[0]).submitted_at = midnight + timedelta(seconds=1)
+        s.get(Application, ids[1]).submitted_at = midnight - timedelta(seconds=1)
+        s.commit()
+        s.close()
+        days = client.get("/api/stats?days=7").json()["per_day"]
+        assert days[-1] == {"date": datetime.now().date().isoformat(), "count": 1} and days[-2]["count"] == 1
+    finally:
+        monkeypatch.undo()
+        time.tzset()
 
 
 def test_list_filter_and_search(client):
