@@ -220,7 +220,8 @@ which lines go on which role-family resume. Edit that file, never the PDFs.
 3. Paste it into `.env` after `GMAIL_APP_PASSWORD=` (and set `GMAIL_ADDRESS`), then restart `./run.sh`.
 
 You can revoke the password any time on the same page. Check frequency: `settings.gmail_check_minutes` in
-`profile.yaml`. Optional: import `data/gmail-filters.xml` to label job emails (the steps are inside the file).
+`profile.yaml` (every 5 minutes while the extension is filling forms, so applications you send are counted soon).
+Optional: import `data/gmail-filters.xml` to label job emails (the steps are inside the file).
 
 </details>
 
@@ -233,6 +234,9 @@ You can revoke the password any time on the same page. Check frequency: `setting
 3. Keep the app running. On a job's application page, click the extension → **Fill this page**.
    Or click **Fill the next 5 forms** on any page: it opens waiting Lever, Ashby and Keka forms (no account needed) in tabs and
    fills each one. You check them, solve any CAPTCHA and press Submit.
+4. **Keka forms open and fill by themselves** while Chrome and the app are running: in background tabs, up to 5 open at a
+   time. Submit or close one and the next opens. An open Keka form that is still empty (the app restarted while filling
+   it, or you opened it yourself) is filled within a minute or so. Switch it off in the extension's popup.
 
 | The extension… | |
 |---|---|
