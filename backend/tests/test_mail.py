@@ -662,3 +662,19 @@ def test_a_receipt_goes_to_the_job_it_names():
              Candidate(2, "Acme", "Software Engineer Intern, AI Enablement (USA)", datetime(2026, 1, 2))]
     m = mail("Your application for Software Engineering Intern 2027 (Zurich) at Acme", "", sender="jobs@acme.com")
     assert match(m, cands)[0] == 1 and match(m, cands[::-1])[0] == 1
+
+
+def test_inbox_checked_sooner_while_the_extension_fills(client, monkeypatch):
+    from datetime import timedelta
+
+    from app.mail.watcher import MailWatcher
+    from app.models import AppSetting, utcnow
+
+    w = MailWatcher(client.app_state.session_factory, client.app_state.settings)
+    monkeypatch.setattr(w, "_minutes", lambda: 30.0)
+    assert not w._due(5) and not w._due(29) and w._due(30)
+    for ago, soon in ((2, True), (40, False)):
+        with w.factory() as s:
+            s.merge(AppSetting(key="extension_last_seen", value=(utcnow() - timedelta(minutes=ago)).isoformat()))
+            s.commit()
+        assert w._due(5) is soon and not w._due(4)

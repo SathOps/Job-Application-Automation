@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
+from datetime import datetime, timedelta
 
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -35,6 +36,19 @@ class MailWatcher:
             return max(5.0, float((raw.get("settings") or {}).get("gmail_check_minutes", 30)))
         except Exception:  # noqa: BLE001
             return 30.0
+
+    def _due(self, waited: float) -> bool:
+        """Every `gmail_check_minutes`; every 5 while the extension is filling forms, so what you send shows up soon."""
+        if waited >= self._minutes():
+            return True
+        if waited < 5:
+            return False
+        with self.factory() as s:
+            row = s.get(AppSetting, "extension_last_seen")
+            try:
+                return bool(row) and utcnow() - datetime.fromisoformat(row.value) < timedelta(minutes=15)
+            except (TypeError, ValueError):
+                return False
 
     def _enabled(self) -> bool:
         try:
@@ -89,7 +103,14 @@ class MailWatcher:
                         self.check(days=60 if first else 7)
                     except Exception as exc:  # noqa: BLE001
                         log.warning("Scheduled inbox check failed: %s", exc)
-                self._stop.wait(self._minutes() * 60)
+                waited = 0
+                while not self._stop.wait(60):
+                    waited += 1
+                    try:
+                        if self._due(waited):
+                            break
+                    except Exception:  # noqa: BLE001  (the database is busy: look again in a minute)
+                        log.debug("Couldn't tell if an inbox check is due", exc_info=True)
 
         threading.Thread(target=loop, name="mail-schedule", daemon=True).start()
 
