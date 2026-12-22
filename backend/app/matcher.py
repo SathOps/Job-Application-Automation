@@ -19,11 +19,21 @@ from datetime import datetime
 from typing import Any, Literal, Protocol
 from zoneinfo import ZoneInfo
 
+import httpx
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.models import AiUsage
 from app.profile import Profile, ai_safe_view
+
+# No answer in time, or the connection dropped. Newer versions of Google's library use httpx2, older ones httpx.
+NO_ANSWER: tuple[type[Exception], ...] = (httpx.TransportError,)
+try:
+    import httpx2
+
+    NO_ANSWER += (httpx2.TransportError,)
+except ImportError:
+    pass
 
 log = logging.getLogger(__name__)
 PACIFIC = ZoneInfo("America/Los_Angeles")  # Gemini free-tier daily quotas reset at midnight Pacific
@@ -228,9 +238,7 @@ CANDIDATE:
 class GeminiMatcher:
     def __init__(self, profile: Profile, raw_profile: dict[str, Any], session: Session, *, api_key: str,
                  model: str | None = None, daily_limit: int = 200, rpm: int = 10, batch_size: int = 8):
-        from google import genai
-
-        self.client = genai.Client(api_key=api_key)
+        self.client = gemini_client(api_key)
         self.session = session
         self.daily_limit = daily_limit
         self.min_interval = 60.0 / max(1, rpm)
@@ -298,7 +306,7 @@ class GeminiMatcher:
                     time.sleep(20 * (attempt + 1))  # per-minute limit: wait and retry
                     continue
                 raise
-            except errors.ServerError:
+            except (errors.ServerError, *NO_ANSWER):  # their side, or no answer in time
                 time.sleep(5 * (attempt + 1))
         return []
 
@@ -318,6 +326,14 @@ class GeminiMatcher:
                 out.append(MatchResult(j.ref, fam, round(score, 2), v.reason.strip()[:300],
                                        sponsorship=v.sponsorship, entry_level=v.entry_level))
         return out
+
+
+def gemini_client(api_key: str):  # noqa: ANN201
+    """With a time limit: a request cut off by the Mac going to sleep would otherwise be waited on for ever."""
+    from google import genai
+    from google.genai import types
+
+    return genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=90_000))
 
 
 def gemini_settings() -> dict[str, Any]:

@@ -85,11 +85,14 @@ def parse_message(raw: bytes) -> Mail:
         subject=_decode(msg.get("Subject")), body=_body(msg),
     )
 
+# Without a limit, a check that was running when the Mac went to sleep waits for ever and no later check starts
+IMAP_TIMEOUT = 60
+
 
 class GmailReader:
     def __init__(self, address: str, app_password: str, *, imap_factory=None):  # noqa: ANN001
         self.address, self.password = address, app_password
-        self.imap_factory = imap_factory or (lambda: imaplib.IMAP4_SSL(GMAIL_IMAP))
+        self.imap_factory = imap_factory or (lambda: imaplib.IMAP4_SSL(GMAIL_IMAP, timeout=IMAP_TIMEOUT))
 
     def raw_by_message_id(self, message_id: str) -> bytes | None:
         """One email's raw bytes, found by its Message-ID (read-only, never marked read)."""

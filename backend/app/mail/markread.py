@@ -10,7 +10,7 @@ from __future__ import annotations
 import imaplib
 import re
 
-from app.mail.imap import GMAIL_IMAP
+from app.mail.imap import GMAIL_IMAP, IMAP_TIMEOUT
 
 MARK_READ_KINDS = ("received",)  # application receipts only; interviews, tests, offers and rejections stay unread
 _SAFE_ID = re.compile(r"^<[^\s\"\\<>]+>$")
@@ -21,7 +21,7 @@ def mark_read(address: str, password: str, message_ids: list[str], *, imap_facto
     ids = [m for m in dict.fromkeys(message_ids) if _SAFE_ID.match(m or "")]
     if not ids:
         return 0
-    conn = (imap_factory or (lambda: imaplib.IMAP4_SSL(GMAIL_IMAP)))()
+    conn = (imap_factory or (lambda: imaplib.IMAP4_SSL(GMAIL_IMAP, timeout=IMAP_TIMEOUT)))()
     marked = 0
     try:
         conn.login(address, password)
