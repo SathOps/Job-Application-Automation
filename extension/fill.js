@@ -20,6 +20,7 @@ async function tabState(tab) {
   const got = (await chrome.storage.session.get(tabKey(tab.id)))[tabKey(tab.id)];
   return got && got.page === pageOf(tab.url) ? got : null;
 }
+const triesKey = (tab) => `${tab.id} ${pageOf(tab.url)}`;  // times an empty Keka form was tried by itself
 const saveTab = (tab, state) => chrome.storage.session.set({ [tabKey(tab.id)]: { ...state, page: pageOf(tab.url) } });
 
 async function inPage(tabId, func, args = [], allFrames = true) {
@@ -161,7 +162,9 @@ async function fillTab(tab, say = () => {}) {
   const cls = n ? "warn" : "ok";
   await saveTab(tab, { applicationId: res.application_id || (before && before.applicationId) || null, unresolved: res.unresolved,
     filled: mine, after, text, cls });
-  return { text, cls, ok: true, need };
+  const { tries = {} } = await chrome.storage.session.get("tries");
+  await chrome.storage.session.set({ tries: { ...tries, [triesKey(tab)]: 99 } });  // filled: never again by itself
+  return { text, cls, ok: true, need, applicationId: res.application_id || null };
 }
 
 // You pressed Submit on the site: learn your answers, then record it. Returns how many answers were learned.

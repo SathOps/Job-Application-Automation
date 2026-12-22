@@ -15,7 +15,7 @@ import logging
 import os
 import re
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta
 from urllib.parse import urlparse
 
 import httpx
@@ -82,6 +82,46 @@ def _keka(job: Job, c: httpx.Client) -> bool | None:
     if _status(r) is not True:
         return None
     return jid in {str(j.get("id")) for j in r.json()}
+
+
+# How long each Keka company makes you wait after an application before you may send another one, for any of its jobs
+# (2026-12-22: "Kindly observe our cooling-off period (minimum 87 days)"). Their form page loads this public setting.
+_KEKA_DAYS = {2: 1, 4: 31}   # their units: 2 = days, 4 = months
+_KEKA_WAIT: dict[str, tuple[datetime, float]] = {}
+
+
+def keka_company(job: Job) -> str:
+    return _split(job)[0].lower() if job.source == "keka" else ""
+
+
+def keka_wait_days(company: str, client: httpx.Client | None = None) -> float | None:
+    """Days between two applications to this company. None: couldn't tell."""
+    if os.environ.get("JOBAPP_OFFLINE") == "1" and not getattr(client, "_test_transport", False):
+        return None
+    known = _KEKA_WAIT.get(company)
+    if known and utcnow() - known[0] < SEEN_RECENTLY:
+        return known[1]
+    try:
+        r = httpx.get if client is None else client.get
+        got = r(f"https://{company}.keka.com/careers/duplicatedetectionsettings", timeout=5, headers={"User-Agent": USER_AGENT})
+        rule = ((got.json() or {}).get("coolingPeriodSettings") or {}).get("coolingPeriod") or {}
+        days = float(rule.get("duration") or 0) * _KEKA_DAYS[rule["unit"]] if rule else 0.0
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        log.info("Couldn't read %s's waiting period: %s", company, exc)
+        return None
+    _KEKA_WAIT[company] = (utcnow(), days)
+    return days
+
+
+def keka_blocked(session: Session, companies: set[str], client: httpx.Client | None = None) -> set[str]:
+    """Of these Keka companies, the ones that won't take another application from you yet."""
+    last: dict[str, datetime] = {}
+    for ext, at in session.execute(select(Job.external_id, Application.submitted_at).join(Application.job).where(
+            Job.source == "keka", Application.submitted_at.is_not(None))):
+        company = (ext or "").partition(":")[0].lower()
+        if company in companies:
+            last[company] = max(at, last.get(company, at))
+    return {c for c, at in last.items() if utcnow() < at + timedelta(days=keka_wait_days(c, client) or 0)}
 
 
 _ASHBY: dict[str, set[str]] = {}

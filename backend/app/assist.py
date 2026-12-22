@@ -1,8 +1,8 @@
 """API for the Chrome extension ("Fill" button in your own Chrome).
 
 The extension reads the form on the page you have open, asks this API what to put in each field, fills it in,
-and reports back when you submit. Everything happens in your own browser session, one page at a time, only when
-you click: the app never drives your logged-in accounts.
+and reports back when you submit. Everything happens in your own browser session, one page at a time, when you click;
+only Keka forms (no account) also open and fill by themselves. The app never drives your logged-in accounts.
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ from app.models import AppSetting, AppStatus, Application, Job, JobStatus, utcno
 from app.profile import Profile, load_profile_with_raw
 
 router = APIRouter(prefix="/api/assist")
-EXTENSION_VERSION = "0.4.0"
+EXTENSION_VERSION = "0.5.2"
 
 
 # ----------------------------------------------------------------------------- page ↔ application matching
@@ -172,7 +172,8 @@ def _writer(request: Request, raw: dict, session: Session) -> AnswerWriter | Non
     return w
 
 
-def _resume_for(profile: Profile, raw: dict, job: Job | None, page_title: str) -> str | None:
+def _family_for(profile: Profile, raw: dict, job: Job | None, page_title: str):  # noqa: ANN202
+    """The kind of role this is: decides the resume, and which of your skills go first."""
     keys = [f.key for f in profile.targeting.role_families]
     title = job.title if job else page_title
     key = families.refine(title, job.role_family, keys, job.description or "") if job and job.role_family \
@@ -185,8 +186,7 @@ def _resume_for(profile: Profile, raw: dict, job: Job | None, page_title: str) -
             if any(k.lower() in low for k in kw.get(f.key, [])):
                 fam = f
                 break
-    fam = fam or (profile.targeting.role_families[0] if profile.targeting.role_families else None)
-    return fam.resume if fam else None
+    return fam or (profile.targeting.role_families[0] if profile.targeting.role_families else None)
 
 
 def daily_limits(raw: dict) -> dict[str, int]:
@@ -293,8 +293,10 @@ def answers(body: AnswersIn, request: Request, session: Session = Depends(get_se
         ctx = JobContext(body.page_title.split(" - ")[-1].strip() or "this company", body.page_title, "",
                          body.page_text[:3000], "internship" if re.search(r"\bintern", text, re.I) else "unknown",
                          is_india=bool(INDIA.search(text)) or not re.search(r"united states|\bUSA\b|\bUK\b|europe", text))
+    fam = _family_for(profile, raw, job, body.page_title)
+    ctx.role_family = fam.key if fam else None
     engine = AnswerEngine(profile, raw, session, ctx, _writer(request, raw, session))
-    resume = _resume_for(profile, raw, job, body.page_title)
+    resume = fam.resume if fam else None
     out, unresolved = [], []
     for x in body.fields:  # Workday shows a question right above its own box: that's the question, not a heading
         if x.section and _norm_text(x.section) == _norm_text(x.label):
@@ -456,7 +458,7 @@ def debug_report(body: dict, settings: Settings = Depends(get_settings)) -> dict
 
 
 def _waiting(session: Session, profile: Profile, raw: dict, skip: str, sources: tuple[str, ...] | None = None,
-             limit: int = 1) -> tuple[list[Application], int]:
+             limit: int = 1, busy: str = "") -> tuple[list[Application], int]:
     """The best queued jobs you apply to in your own Chrome, within your daily limits: (the first few, how many wait)."""
     limits, done = daily_limits(raw), submitted_today(session)
     skip_ids = {int(x) for x in skip.split(",") if x.isdigit()}
@@ -466,13 +468,18 @@ def _waiting(session: Session, profile: Profile, raw: dict, skip: str, sources: 
     ).all()
     waiting = [a for a in apps if fill_method(a.job) == "extension" and a.id not in skip_ids
                and (sources is None or a.job.source in sources)]
+    # Keka companies that make you wait before a second application, and ones whose form is open in a tab already
+    # (`busy`): only one of a company's jobs can usually be applied to, so its best match goes first.
+    taken = openness.keka_blocked(session, {openness.keka_company(a.job) for a in waiting} - {""})
+    waiting = [a for a in waiting if openness.keka_company(a.job) not in taken]
+    taken = {c for c in busy.split(",") if c}
     out: list[Application] = []
     room = {s: n - done.get(s, 0) for s, n in limits.items() if n}
     checks = 0
     for a in waiting:
         if len(out) >= limit:
             break
-        if room.get(a.job.source, 1) <= 0:
+        if room.get(a.job.source, 1) <= 0 or openness.keka_company(a.job) in taken:
             continue
         # never suggest a posting that closed or only takes people living elsewhere (a few live checks at most)
         if checks < 4 + limit:
@@ -485,6 +492,8 @@ def _waiting(session: Session, profile: Profile, raw: dict, skip: str, sources: 
                 continue
         if a.job.source in room:
             room[a.job.source] -= 1
+        if a.job.source == "keka":
+            taken.add(openness.keka_company(a.job))
         out.append(a)
     return out, len(waiting)
 
@@ -506,11 +515,14 @@ def next_job(session: Session = Depends(get_session), settings: Settings = Depen
 
 @router.get("/batch")
 def batch(session: Session = Depends(get_session), settings: Settings = Depends(get_settings),
-          skip: str = "", n: int = 5) -> dict:
+          skip: str = "", n: int = 5, source: str = "",
+          busy: str = "") -> dict:
     """The next few application forms that need no account (Lever, Ashby, Keka), for the extension to open and fill in
-    your own Chrome. It only fills: you check each tab and press Submit."""
+    your own Chrome. It only fills: you check each tab and press Submit. `source`: only that site (Keka forms open by
+    themselves). `busy`: Keka companies with a form open already, left out."""
     profile, raw = load_profile_with_raw(settings.profile_path)
-    found, waiting = _waiting(session, profile, raw, skip, TAB_SOURCES, max(1, min(n, 10)))
+    found, waiting = _waiting(session, profile, raw, skip, (source,) if source in TAB_SOURCES else TAB_SOURCES,
+                              max(1, min(n, 10)), busy)
     return {"waiting": waiting, "jobs": [
         {"application_id": a.id, "url": apply_url(a.job) or a.job.url, "company": a.job.company, "title": a.job.title,
          "source": a.job.source} for a in found]}

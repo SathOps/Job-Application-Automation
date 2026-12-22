@@ -108,6 +108,11 @@ def test_batch_lists_only_forms_without_an_account(client):
     seen = [j["application_id"] for j in r["jobs"]]
     rest = client.get("/api/assist/batch", params={"skip": ",".join(map(str, seen))}).json()
     assert sorted(seen + [j["application_id"] for j in rest["jobs"]]) == sorted(lever + ashby)
+    keka = _seed(client, "keka", 2, "Kekaco")
+    only = client.get("/api/assist/batch", params={"n": 5, "source": "keka"}).json()
+    assert sorted(j["application_id"] for j in only["jobs"]) == sorted(keka) and only["waiting"] == 2
+    assert {j["source"] for j in only["jobs"]} == {"keka"}
+    assert client.get("/api/assist/batch", params={"source": "linkedin"}).json()["waiting"] == 10   # never a site with logins
 
 
 def test_extension_never_submits_or_leaves_those_pages():
@@ -120,6 +125,14 @@ def test_extension_never_submits_or_leaves_those_pages():
     bg = (EXT / "background.js").read_text()
     assert r"/^https:\/\/(jobs\.lever\.co|jobs\.ashbyhq\.com|[\w-]+\.keka\.com)\//" in bg
     assert bg.index("FORM_PAGES.test(job.url)") < bg.index("chrome.tabs.create")
+    # by themselves: Keka only, behind the tab you're using, a few at a time, and only while the switch is on
+    auto = bg[bg.index("async function autoKeka"):bg.index("let busy")]
+    assert auto.index("if (!on) return") < auto.index('job.source !== "keka" || !FORM_PAGES.test(job.url)') < auto.index("chrome.tabs.create")
+    assert "active: false" in auto and "active: true" not in auto and "open.length >= AUTO_TABS" in auto
+    # a form left empty (the app restarted during a fill) is tried again, a few times, and never one you typed in
+    assert auto.index("if (!on) return") < auto.index("await fillEmptyKeka()") < auto.index("chrome.tabs.create")
+    again = bg[bg.index("async function fillEmptyKeka"):bg.index("async function autoKeka")]
+    assert "boxes.every((b) => !b.value.trim())" in again and ">= TRIES" in again and "chrome.tabs.create" not in again
 
 
 def test_choices_that_only_share_a_filler_word():

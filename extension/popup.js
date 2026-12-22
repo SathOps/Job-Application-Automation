@@ -101,9 +101,12 @@ $("fill-next").addEventListener("click", () => {
 chrome.storage.session.onChanged.addListener((c) => {
   if (!c.status) return;
   const s = c.status.newValue;
-  if (s && s.running && s.text && !/^(Filling \d|Finding)/.test(s.text)) setText("result", s.text);
+  if (s && s.running && s.text && !s.auto && !/^(Filling \d|Finding)/.test(s.text)) setText("result", s.text);
   else showStatus(s);
 });
+
+chrome.storage.local.get("autoKeka").then(({ autoKeka = true }) => { $("auto-keka").checked = autoKeka; });
+$("auto-keka").addEventListener("change", (e) => chrome.storage.local.set({ autoKeka: e.target.checked }));
 
 $("submitted").addEventListener("click", async () => {
   $("submitted").disabled = true;

@@ -90,3 +90,84 @@ def test_a_busy_site_is_left_for_later(session, me):
     session.commit()
     out = openness.sweep(session, me, client=_client({"/jobs/9": 429}), pause=0)
     assert app.status == AppStatus.QUEUED and out["closed"] == 0
+
+
+def test_keka_companies_that_make_you_wait_are_left_out(client, monkeypatch):
+    """2026-12-22: "Kindly observe our cooling-off period (minimum 87 days) before submitting another application"."""
+    from datetime import timedelta
+
+    from app.models import utcnow
+
+    rules = {"threemonths": (4, 3.0), "oneday": (2, 1.0), "norule": None}
+
+    def handler(request):
+        company = request.url.host.split(".")[0]
+        assert request.url.path == "/careers/duplicatedetectionsettings"
+        if company == "broken":
+            return httpx.Response(500)
+        rule = rules[company]
+        return httpx.Response(200, json={"coolingPeriodSettings": rule and {"coolingPeriod": {"unit": rule[0], "duration": rule[1]}}})
+    c = httpx.Client(transport=httpx.MockTransport(handler))
+    c._test_transport = True
+    openness._KEKA_WAIT.clear()
+    assert [openness.keka_wait_days(x, c) for x in ("threemonths", "oneday", "norule", "broken")] == [93, 1, 0, None]
+
+    s, me_ = client.app_state.session_factory(), load_profile(FIXTURE_PROFILE)
+    def add(company, n, sent_days_ago=None):
+        job, _ = tracker.upsert_job(s, source="keka", external_id=f"{company}:{n}", url=f"https://x/{company}/{n}", company=company,
+                                    title=f"AI Intern {n}", location="Pune, India", role_family="ai_ml_engineer",
+                                    status=JobStatus.MATCHED, priority=0.9 - n / 100)
+        app = tracker.create_application(s, job, me_)
+        if sent_days_ago is not None:
+            tracker.set_status(s, app, AppStatus.SUBMITTED, force=True)
+            app.submitted_at = utcnow() - timedelta(days=sent_days_ago)
+        return app.id
+    for company in ("threemonths", "oneday", "norule", "broken"):
+        add(company, 1, sent_days_ago=2)
+    add("threemonths", 2)                                      # you'd have to wait: never suggested
+    fine = [add(x, 2) for x in ("oneday", "norule", "broken")]
+    best, other = add("fresh", 1), add("fresh", 2)             # one company, two jobs: the best match only
+    s.commit()
+    real = openness.keka_wait_days
+    monkeypatch.setattr(openness, "keka_wait_days", lambda company, client=None: real(company, c))
+    ask = lambda **kw: client.get("/api/assist/batch", params={"n": 10, "source": "keka", **kw}).json()  # noqa: E731
+    got = ask()
+    assert sorted(j["application_id"] for j in got["jobs"]) == sorted([*fine, best]) and got["waiting"] == 5
+    assert best not in (ids := [j["application_id"] for j in ask(busy="fresh")["jobs"]]) and other not in ids
+    s.expire_all()
+    assert s.get(tracker.Application, other).status == AppStatus.QUEUED                       # kept for later
+    s.close()
+
+
+def test_connections_have_a_time_limit():
+    """2026-12-22: a search and a Gmail check both hung for 18 hours after the Mac slept."""
+    import inspect
+
+    from app import matcher
+    from app.mail import imap, markread
+
+    assert "timeout=" in inspect.getsource(matcher.gemini_client)
+    for m in (imap, markread):
+        assert "IMAP4_SSL(GMAIL_IMAP, timeout=IMAP_TIMEOUT)" in inspect.getsource(m)
+
+
+def test_a_silent_ai_server_is_given_up_on(session, monkeypatch):
+    import socket
+
+    from google import genai
+    from google.genai import types
+
+    from app import matcher
+    from app.apply.answers import AnswerWriter, JobContext
+
+    quiet = socket.socket()
+    quiet.bind(("127.0.0.1", 0))
+    quiet.listen(5)                                            # takes the connection, never answers
+    url = f"http://127.0.0.1:{quiet.getsockname()[1]}"
+    monkeypatch.setattr(matcher, "gemini_client", lambda key: genai.Client(
+        api_key=key, http_options=types.HttpOptions(timeout=300, base_url=url)))
+    w = AnswerWriter({}, session, api_key="x", model="m", daily_limit=10)
+    job = JobContext("Acme", "Intern", "Pune", "", "internship", True)
+    assert w.write("Why us?", job, None, long=True) is None    # left to you
+    assert w.choose("Why us?", ["Pay", "Work"], job, multi=False) is None
+    quiet.close()
