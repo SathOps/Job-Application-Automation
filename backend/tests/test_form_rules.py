@@ -127,6 +127,18 @@ def test_campus_extras(engine):
     assert ask(engine, "Primary Skills", "text").startswith("Python, Machine Learning")
 
 
+def test_design_jobs_get_design_skills(engine):
+    engine.raw = {**engine.raw, "skills": {"languages": {"strong": ["Python"]}, "ai_ml": ["PyTorch"], "design": ["Canva"],
+                  "design_by_role": {"graphic_designer": ["Photoshop", "Illustrator", "Video editing"], "ui_ux_designer": ["Figma"]}}}
+    engine.job.role_family, engine.job.description = "graphic_designer", "Know Illustrator well. Some Python helps."
+    assert ask(engine, "Skills", "text") == "Illustrator, Photoshop, Video editing, Python"  # asked for first; no filler
+    assert ask(engine, "Do you have experience with PyTorch?", "radio") == "Yes"  # still one of your skills
+    engine.job.role_family, engine.job.description = "ui_ux_designer", ""
+    assert ask(engine, "Skills", "text") == "Figma"
+    engine.job.role_family = "ai_engineer"
+    assert ask(engine, "Skills", "text").startswith("Python, Machine Learning") and "Figma" not in ask(engine, "Skills", "text")
+
+
 def test_offer_in_hand_and_cgpa_with_its_own_scale_box(engine):
     assert ask(engine, "Do you currently hold any offer in hand?") == "No"
     assert ask(engine, "CGPA", "text") == "8.0/10"

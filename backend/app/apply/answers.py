@@ -207,16 +207,16 @@ class AnswerEngine:
                    "Data Science", "Data Structures", "Algorithms"]  # true for you, though not listed as tools
 
     def _skills_for_job(self) -> list[str]:
-        """Your real skills (profile), the ones this job's description asks for first, then your strongest."""
+        """Your real skills (profile), the ones this job's description asks for first, then your strongest.
+        Design jobs get your design skills first; anything else only fills what's left, if the description asks for it."""
         sk = self.raw.get("skills") or {}
         langs = sk.get("languages") or {}
-        design = (self.job.role_family or "") in ("graphic_designer", "ui_ux_designer")
-        groups = (["design"] if design else []) + ["ai_ml", "backend_data", "frontend", "tools", "fundamentals"]
-        pool = [*langs.get("strong", []), *self.CORE_SKILLS, *langs.get("comfortable", [])]
-        for g in groups:
+        role = self.job.role_family or ""
+        design = [x for x in ((sk.get("design_by_role") or {}).get(role) or sk.get("design") or []) if isinstance(x, str)] \
+            if role in ("graphic_designer", "ui_ux_designer") else []
+        pool = [*design, *langs.get("strong", []), *self.CORE_SKILLS, *langs.get("comfortable", [])]
+        for g in ("ai_ml", "backend_data", "frontend", "tools", "fundamentals"):
             pool += [x for x in (sk.get(g) or []) if isinstance(x, str)]
-        if design:
-            pool = [x for x in (sk.get("design") or []) if isinstance(x, str)] + pool
         names: list[str] = []
         for x in pool:  # "TensorFlow/Keras" -> both; "Data Structures & Algorithms (200+ …)" -> plain names
             x = re.sub(r"\s*\(.*?\)", "", x).strip()
@@ -230,6 +230,10 @@ class AnswerEngine:
         text = f"{self.job.title} {self.job.description}".lower()
         asked = [n for n in uniq if len(n) > 1 and  # "R" / "C" alone would match "R&D", "C-suite"
                  re.search(rf"(?<![a-z0-9]){re.escape(n.lower())}(?![a-z0-9+#&-])", text)]
+        if design:
+            own = {d.lower() for d in design}
+            first = [n for n in asked if n.lower() in own] + [n for n in uniq if n.lower() in own]
+            return list(dict.fromkeys(first + asked))[:20]
         return list(dict.fromkeys(asked + uniq))[:20]
 
     def _college(self) -> tuple[str, str, str]:
@@ -1170,7 +1174,7 @@ class AnswerEngine:
         m = re.search(r"(experience (with|in|using)|built .{0,40}(using|with)) (an? )?([a-z0-9.+#/ ’'-]{2,40})", q)
         if m and f.kind in ("checkbox", "radio", "select", "combobox"):
             thing = re.sub(r"[’']s?\b|\?.*$", "", m.group(5)).strip().lower()
-            skills = [s.lower() for s in self._skills_for_job()]
+            skills = [s.lower() for s in (*self._skills_for_job(), *self._all_skill_names())]
             if thing and any(thing == s or thing.rstrip("s") == s.lower() or thing in s for s in skills):
                 return self._yn(f, True)
         # confirmations and notices you have to accept to apply
@@ -1759,11 +1763,9 @@ class AnswerWriter:
 
     def __init__(self, raw_profile: dict[str, Any], session: Session, *, api_key: str, model: str | None,
                  daily_limit: int):
-        from google import genai
+        from app.matcher import gemini_client, pick_model
 
-        from app.matcher import pick_model
-
-        self.client = genai.Client(api_key=api_key)
+        self.client = gemini_client(api_key)
         self.model = model or pick_model(self.client)
         self.session = session
         self.daily_limit = daily_limit
@@ -1779,7 +1781,7 @@ class AnswerWriter:
         """Pick from a dropdown / radio / checkbox list. None when the profile doesn't settle it or AI is used up."""
         from google.genai import errors, types
 
-        from app.matcher import usage_today
+        from app.matcher import NO_ANSWER, usage_today
 
         usage = usage_today(self.session)
         if usage.exhausted or usage.requests >= self.daily_limit:
@@ -1797,6 +1799,8 @@ class AnswerWriter:
                 usage.exhausted = "day" in str(exc).lower()
             self.session.flush()
             return None
+        except NO_ANSWER:  # no answer in time: the question is left to you
+            return None
         usage.requests += 1
         self.calls += 1
         self.session.flush()
@@ -1807,7 +1811,7 @@ class AnswerWriter:
     def write(self, question: str, job: JobContext, maxlength: int | None, *, long: bool) -> str | None:
         from google.genai import errors, types
 
-        from app.matcher import usage_today
+        from app.matcher import NO_ANSWER, usage_today
 
         usage = usage_today(self.session)
         if usage.exhausted or usage.requests >= self.daily_limit:
@@ -1829,6 +1833,8 @@ class AnswerWriter:
             if exc.code == 429:
                 usage.exhausted = "day" in str(exc).lower()
             self.session.flush()
+            return None
+        except NO_ANSWER:  # no answer in time: the question is left to you
             return None
         usage.requests += 1
         self.calls += 1
