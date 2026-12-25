@@ -291,6 +291,15 @@ def role_key(company: str, title: str) -> str:
     return f"{company.lower()}::{t}"
 
 
+def off_role(job: Job, profile: Profile) -> str | None:
+    """Why a job already found isn't one to apply to (None when it is)."""
+    why = filters.check_title(job.title, profile)
+    if why or job.match_score is None:
+        return why
+    return families.weak_fit(job.title, job.role_family, job.match_score, job.company, profile,
+                             offline=(job.match_reason or "").startswith("Keyword match"))
+
+
 def queue_best(ctx: _Ctx, sources: tuple[str, ...] | None = None) -> None:
     """Queue the best matches. With `sources`, only jobs from those sites (the ones the app applies to by itself)."""
     settings = ctx.profile.settings
@@ -320,6 +329,10 @@ def queue_best(ctx: _Ctx, sources: tuple[str, ...] | None = None) -> None:
             continue
         if ctx.profile.is_blacklisted(job.company):
             job.status, job.skip_reason = JobStatus.SKIPPED, "On your never-apply list"
+            continue
+        off = off_role(job, ctx.profile)  # found before you changed what you want
+        if off:
+            job.status, job.skip_reason = JobStatus.SKIPPED, off
             continue
         if focus and job.role_family not in focus and others >= other_cap:
             continue  # enough non-focus roles this run; they wait for a later run

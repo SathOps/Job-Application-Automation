@@ -92,3 +92,16 @@ def test_a_loose_match_is_not_enough(profile):
         "Not one of your roles (70% match)"
     assert weak_fit("Summer Intern", "ai_ml_engineer", 0.8, "Acme", profile) is None
     assert weak_fit("Summer Intern", "ai_ml_engineer", 0.4, "Acme", profile, offline=True) is None
+
+
+def test_jobs_found_earlier_are_checked_again_before_queueing(session, profile):
+    from app.discovery import off_role
+    from app.models import Job
+
+    profile = profile.model_copy(deep=True)
+    profile.targeting.avoid_roles = ["Operations"]
+    job = Job(source="keka", external_id="acme:1", url="https://x.test/1", company="Acme", title="Operations Intern",
+              role_family="ai_ml_engineer", match_score=0.9, match_reason="x")
+    assert off_role(job, profile) == "Role type you never apply to (Operations)"
+    job.title = "AI Intern"
+    assert off_role(job, profile) is None
