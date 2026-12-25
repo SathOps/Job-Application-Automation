@@ -87,6 +87,8 @@ class AppSettings(_Loose):
     apply_as_found: bool = False      # apply as soon as a search queues something, at any time of day
     quick_search_minutes: float = 60  # with apply_as_found: check the sites the app applies to this often
     min_match_score: float = 0.55
+    min_match_score_by_family: dict[str, float] = Field(default_factory=dict)  # a higher bar for some role families
+    min_match_score_unnamed: float = 0  # higher bar when the title isn't one of your roles (0 = the same bar)
 
 
 class Profile(_Loose):

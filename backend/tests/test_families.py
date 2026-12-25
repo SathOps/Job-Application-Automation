@@ -76,3 +76,19 @@ def test_resume_family_from_title_then_description(title, description, want):
 
 def test_not_a_role_for_you_stays_none():
     assert families.refine("Sales Executive", None, KEYS, "cold calling") is None
+
+
+def test_a_loose_match_is_not_enough(profile):
+    from app.families import weak_fit
+
+    profile = profile.model_copy(deep=True)
+    st = profile.settings
+    st.min_match_score, st.min_match_score_unnamed = 0.55, 0.75
+    st.min_match_score_by_family = {"software_engineer": 0.7}
+    assert weak_fit("AI Intern", "ai_ml_engineer", 0.6, "Acme", profile) is None
+    assert weak_fit("Software Engineer Intern", "software_engineer", 0.6, "Acme", profile) == "Weak match (60%)"
+    assert weak_fit("Software Engineer Intern", "software_engineer", 0.6, "Google", profile) is None  # dream company
+    assert weak_fit("Traffic Simulation Lead", "ai_ml_engineer", 0.7, "Acme", profile) == \
+        "Not one of your roles (70% match)"
+    assert weak_fit("Summer Intern", "ai_ml_engineer", 0.8, "Acme", profile) is None
+    assert weak_fit("Summer Intern", "ai_ml_engineer", 0.4, "Acme", profile, offline=True) is None

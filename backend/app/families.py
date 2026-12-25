@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import re
 
+from app.profile import Profile
+
 AGENTIC = "agentic_ai_engineer"
 
 # First match wins: the job's function first (design, product, data), then agents, then the AI / software roles.
@@ -84,6 +86,25 @@ def family_from_text(text: str, families: list[str]) -> str | None:
         return None
     tops = [k for k, v in scores.items() if v == best]
     return min(tops, key=lambda k: TIE_ORDER.index(k) if k in TIE_ORDER else 99)
+
+
+def weak_fit(title: str, family: str | None, score: float, company: str, profile: Profile,
+             offline: bool = False) -> str | None:
+    """Why a match isn't good enough to apply to (None when it is). A job whose title isn't one of your roles needs a
+    stronger match, and so do the role families you set a higher bar for. Dream companies keep the ordinary bar; so do
+    keyword scores (AI matching off), which run lower."""
+    s = profile.settings
+    need = min(s.min_match_score, 0.35) if offline else s.min_match_score
+    named = family_from_title(title, [f.key for f in profile.targeting.role_families])
+    if not offline and not profile.is_dream_company(company):
+        if not named:
+            need = max(need, s.min_match_score_unnamed)
+        else:
+            need = max(need, s.min_match_score_by_family.get(family or "", 0))
+    if score >= need:
+        return None
+    percent = f"{round(score * 100)}%"
+    return f"Weak match ({percent})" if named or score < s.min_match_score else f"Not one of your roles ({percent} match)"
 
 
 def about_agents(title: str, description: str) -> bool:
