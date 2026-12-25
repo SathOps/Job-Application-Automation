@@ -70,6 +70,30 @@ def other_option(options: list[str]) -> str | None:
     return min(mine or hits, key=len) if hits else None
 
 
+def _school_words(s: str) -> str:
+    return " ".join(w for w in _norm(s.replace("&", " and ")).split() if w not in ("and", "the"))
+
+
+def college_option(options: list[str], college: dict) -> str | None:
+    """Your college in a list, under any of its names, whole: never one that only sounds like it ("Academy of
+    Computing & Engineering" for "Academy of Computing and Management"). Your campus first; another campus only when
+    nothing else is there. The extension's collegeOption() does the same."""
+    names = [_school_words(n) for n in college.get("names") or []]
+    long_name = _school_words(college.get("long") or "")
+    home, others = _norm(college.get("home") or ""), [_norm(x) for x in college.get("others") or []]
+    best: tuple[tuple, str] | None = None
+    for o in options:
+        w = _school_words(o)
+        mine = any(f" {n} " in f" {w} " for n in names) or bool(long_name) and f"{w} ".startswith(f"{long_name} ")
+        if not mine:
+            continue
+        exact = [*names, long_name]
+        rank = (any(x in w for x in others), not (home and home in w), exact.index(w) if w in exact else 9, len(w))
+        if best is None or rank < best[0]:
+            best = (rank, o)
+    return best[1] if best else None
+
+
 _MONTHS = ("january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
            "november", "december")
 _SEASONS = (("winter", "spring"), ("winter", "spring"), ("spring",), ("spring",), ("spring",), ("summer",), ("summer",),
