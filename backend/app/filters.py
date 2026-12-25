@@ -164,6 +164,15 @@ def job_type_for(title: str, employment_type: str | None) -> JobType:
     return JobType.FULL_TIME
 
 
+# "Creative Designer - Marketing", "Software Engineer, Operations": the job is the designer / engineer part
+BUILDER = _rx("engineers?", "developers?", "designers?", "scientists?", "programmers?", "data analysts?")
+
+
+def _phrase(words: str) -> re.Pattern[str]:
+    """The words on their own, also when they start with a symbol (".NET")."""
+    return re.compile(r"(?<![a-z0-9])" + r"[\s-]+".join(map(re.escape, words.split())) + r"(?![a-z0-9])", re.I)
+
+
 def check_title(title: str, profile: Profile) -> str | None:
     """Return a skip reason, or None if the title could fit."""
     entry = bool(ENTRY_STRONG.search(title))
@@ -171,7 +180,8 @@ def check_title(title: str, profile: Profile) -> str | None:
         if rx.search(title):
             return f"Role type you never apply to ({label})"
     for word in profile.targeting.avoid_roles:
-        if word.lower() not in ("sales", "bpo", "testing-only") and re.search(rf"\b{re.escape(word)}\b", title, re.I):
+        if word.lower() not in ("sales", "bpo", "testing-only") and _phrase(word).search(title) \
+                and not BUILDER.search(title):
             return f"Role type you never apply to ({word})"
     if ALWAYS_SENIOR.search(title) or (SENIOR.search(title) and not entry):
         return "Senior / experienced role"

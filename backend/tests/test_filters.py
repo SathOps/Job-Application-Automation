@@ -164,3 +164,15 @@ def test_lists_with_no_job_behind_them_are_skipped(profile):
 def test_teaching_and_quality_analyst_titles_are_skipped(profile):
     assert filters.check_title("Teaching Intern", profile) == "Teaching / training role, not engineering"
     assert filters.check_title("Quality Analyst Intern", profile) == "Role type you never apply to (testing-only)"
+
+
+@pytest.mark.parametrize("title,skip", [
+    ("Social Media Executive", True), ("Brand & Marketing Intern", True), ("Business Operations Specialist", True),
+    ("MIS Intern", True), ("Mission Control Software Intern", False), ("MLOps Intern", False), ("AI Intern", False),
+    ("Creative Designer - Marketing & Product", False), ("Software Engineer, Marketing Platform", False),
+    ("Machine Learning Operations Engineer", False),
+])
+def test_kinds_of_work_you_never_want(profile, title, skip):
+    profile = profile.model_copy(deep=True)
+    profile.targeting.avoid_roles = ["Sales", "Marketing", "Social Media", "Operations", "MIS"]
+    assert bool(filters.check_title(title, profile)) == skip

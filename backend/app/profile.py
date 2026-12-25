@@ -55,7 +55,7 @@ class RoleFamily(BaseModel):
 class Targeting(_Loose):
     role_families: list[RoleFamily]
     job_types: list[str] = Field(default_factory=lambda: ["internship", "full_time"])
-    avoid_roles: list[str] = Field(default_factory=list)
+    avoid_roles: list[str] = Field(default_factory=list)  # kinds of work ("Marketing", "Operations")
     locations: list[str] = Field(default_factory=list)
     avoid_locations: list[str] = Field(default_factory=list)  # cities you never want (unless the post also lists one you do)
     remote_ok: bool = True
