@@ -794,3 +794,29 @@ def test_the_ai_never_picks_what_only_you_know(engine):
                   "Do you have a stable, high-speed Wi-Fi connection at home?", "This role is for Pune-based candidates only"):
         assert pick(label) is None
     assert pick("Have you built a full AI app?").value == "Yes"
+
+
+COLLEGE = "ACME University, Pune (Academy of Computing and Management, Deemed to be University)"
+
+
+def test_college_under_its_other_names(engine):
+    """Workday lists a college under its full name, next to its other campuses and to colleges that sound like it
+    (2026-12-23)."""
+    from app.apply.fill import choose_option
+
+    engine.edu.update(institution=COLLEGE, other_campuses=["Nagpur"])
+    def pick(*options, kind="select"):
+        a = engine.answer(Field(key="k", label="School", kind=kind, options=list(options), required=True))
+        v = a.value["want"] if isinstance(a.value, dict) else a.value
+        return choose_option(list(options), v)
+    other = "Academy of Computing & Engineering University"
+    away, home = "Academy of Computing & Management (ACME) University, Nagpur", "ACME University - Pune Campus"
+    assert pick(away, "Academy of Computing and Management", other) == "Academy of Computing and Management"
+    assert pick(away, "Academy of Computing & Management (ACME)", home, other) == home
+    assert pick(other, away, "Other") == away                        # the same university: better than "Other"
+    assert pick(other, "National Academy of Computing and Management", "Other") == "Other"
+    assert pick(other, "Oxford") is None                             # not there: left to you
+    v = ask(engine, "School or University")
+    assert v["college"]["search"] == ["ACME", "Academy of Computing"] and v["college"]["home"] == "Pune"
+    engine.edu["institution"] = "Indian University, Test City"       # "Indian" alone isn't a name for it
+    assert pick("Indian School of Business", "Other") == "Other"

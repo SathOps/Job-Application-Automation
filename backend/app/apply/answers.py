@@ -242,6 +242,24 @@ class AnswerEngine:
         short = full.split(",")[0].split("(")[0].strip()
         return short, (short.split()[0] if short else ""), full
 
+    def _college_pick(self, f: Field) -> Answer | None:
+        """Your college in a list or search box, under any of its names (also the long one in brackets in your profile)."""
+        from app.apply.fill import college_option, other_option
+
+        short, core, full = self._college()
+        if not short:
+            return None
+        m = re.search(r"\(([^,)]+)", full)
+        long_name = m.group(1).strip() if m and len(m.group(1).split()) > 2 else ""
+        home = re.sub(r"\(.*", "", full).partition(",")[2].strip()
+        college = {"names": [short, *([core] if core.isupper() and len(core) > 2 else [])], "long": long_name, "home": home,
+                   "others": self.edu.get("other_campuses") or [],
+                   "search": [core, *([re.split(r"\s+(?:and|&)\s+", long_name)[0]] if long_name else [])]}
+        if f.options:  # the list is known: choose here
+            pick = college_option(f.options, college) or other_option(f.options)
+            return Answer([pick or short], "profile")
+        return Answer({"type": core, "want": [short, core, full], "fallback": "Other", "college": college}, "profile")
+
     def ai_choose(self, f: Field) -> Answer | None:
         """No saved answer or profile rule fits this list's real options: let the AI pick what's true for you."""
         label = f.clean_label
@@ -404,9 +422,7 @@ class AnswerEngine:
         if re.search(r"^are you (currently |presently )?(working|employed)( anywhere| somewhere)?( currently| now| at present)?\W*(if (yes|so)\b.*)?$", L):
             return self._yn(f, False, "You're a student, not employed")
         if re.search(r"^(please )?(select |choose )?(your )?(current |present )?(school|college|university) (from|in) the (list|drop)", L) and yes_no:
-            short, core, full = self._college()
-            return P({"type": core, "want": [short, core, full], "fallback": "Other"}) if short and f.kind == "combobox" else \
-                P([short, core, full, "Other"]) if short else None
+            return self._college_pick(f)
         if re.search(r"\bn\.?i\.?e\b.{0,60}(dni|work permit)|\beu work permit", L) and yes_no:
             return self._yn(f, False, "No residence or work permit there")
         if yes_no and re.search(r"(from|at|in) an? (french|spanish|german|italian|dutch|eu|european|us|uk|american|british) "
@@ -563,10 +579,7 @@ class AnswerEngine:
             if n != 1:
                 return None  # Education 2 / 3: your 12th / 10th, answered from your school records
             if re.search(r"school|university|college|institut", L):
-                short, core, full = self._college()
-                if f.kind in ("combobox", "select"):
-                    return P({"type": core, "want": [short, core, full], "fallback": "Other"})
-                return P(short)
+                return self._college_pick(f) if f.kind in ("combobox", "select") else P(self._college()[0])
             if re.search(r"^location|^city", L):
                 return P(f"{self.ident.city}, India") if self.ident.city else None
             if re.search(r"^degree|^course$|qualification", L):
@@ -1138,10 +1151,7 @@ class AnswerEngine:
             return self._yn(f, True)
         if re.search(r"^(college|university|school)( or (college|university))?$|college or university|"
                      r"(university|college) (do )?you (currently )?attend|which (college|university|school)", q):
-            short, core, full = self._college()
-            if not short:
-                return None
-            return P({"type": core, "want": [short, core, full], "fallback": "Other"}) if f.kind == "combobox" else P(short)
+            return self._college_pick(f) if f.kind == "combobox" or f.options else P(self._college()[0]) if self._college()[0] else None
         if re.search(r"gpa|grade point", q) and re.search(r"4\.0|/ ?4\b|out of 4", opts_text):
             cg, scale = self.edu.get("cgpa"), self.edu.get("cgpa_scale", 10)
             if cg is None:
@@ -1224,8 +1234,7 @@ class AnswerEngine:
         if f.id and re.search(r"^(school|degree|discipline|start-(year|month)|end-(year|month))--\d+$", f.id):
             base = f.id.split("--")[0]
             if base == "school":
-                short, core, full = self._college()
-                return P({"type": core, "want": [short, core, full], "fallback": "Other"}) if short else None
+                return self._college_pick(f)
             if base == "degree":
                 return P(["Bachelor's Degree", "Bachelor of Technology", "B.Tech", "Bachelor", "Bachelor of Engineering"])
             if base == "discipline":
@@ -1467,10 +1476,7 @@ class AnswerEngine:
 
         # --- education
         if re.search(r"^(school|university|college|institution|institute)( name)?$|name of (your )?(school|university|college)", L):
-            short, core, full = self._college()
-            if not short:
-                return None
-            return P({"type": core, "want": [core, short, full], "fallback": "Other"}) if f.kind == "combobox" else P(short)
+            return self._college_pick(f) if f.kind == "combobox" or f.options else P(self._college()[0]) if self._college()[0] else None
         if re.search(r"education (type|category)|type of (education|qualification|degree)|qualification (type|level)|"
                      r"course (type|level)|^level of (study|education)", L):
             return P(["Under Graduate", "Undergraduate", "UG", "Graduation", "Bachelor's Degree", "Bachelor's", "Bachelor"])
