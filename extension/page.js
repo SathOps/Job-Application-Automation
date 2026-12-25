@@ -580,6 +580,42 @@
     return best;
   }
 
+  // Search for your college by its short name, then its full one; then settle for another campus, then for "Other"
+  async function fillCollege(el, c) {
+    const canType = el.tagName === "INPUT";
+    openList(el);
+    const search = async (term, look) => {
+      if (canType && term) { setNative(el, term, false); searchNow(el); }
+      const word = canType ? norm(term).split(" ")[0] : "";
+      for (let i = 0, shown = 0; i < 14 && shown < 3; i++) {
+        await sleep(250);
+        const fits = (os) => os.filter((o) => norm(txt(o)).includes(word));
+        const opts = fits(optionsFor(el));
+        if (!opts.length) { if (!canType && i === 1) nudgeList(el); continue; }
+        const pick = look(opts) || await throughList(el, (os) => look(fits(os)));
+        if (pick) return pick;
+        shown++;  // results are there, without yours: a moment more, in case they're still coming in
+      }
+      return null;
+    };
+    let away = "";
+    const terms = canType ? c.search || [] : [""];
+    let pick = null;
+    for (const term of terms) {
+      pick = await search(term, (os) => { if (collegeOption(os, c, true) && !collegeOption(os, c, false)) away = term || " "; return collegeOption(os, c, false); });
+      if (pick) break;
+    }
+    if (!pick && away) pick = await search(away.trim(), (os) => collegeOption(os, c, true));
+    if (!pick) {
+      const other = /^(0 )?others?( (school|university|college|institution|institute))?( not listed)?$|\b(school|university|college|institution) not listed$/;
+      pick = await search("Other", (os) => os.find((o) => other.test(norm(txt(o)))));
+    }
+    if (pick) { const got = txt(pick); pick.click(); return got; }
+    if (canType) setNative(el, "", false);
+    closeList(el);
+    return null;
+  }
+
   // Open a dropdown's list the way a person does. React-select (Wellfound) ignores a plain click: it opens on
   // mouse-down on its control, or the down-arrow key. Never Enter.
   function openList(el) {
@@ -627,6 +663,7 @@
       const got = await pickMore(el, (v.want || []).map(norm).filter(Boolean), []);
       return got || null;
     }
+    if (v.college) return fillCollege(el, v.college);
     openList(el);
     if (v.type && canType) { setNative(el, v.type, false); searchNow(el); }
     let typed = v.type && canType ? norm(v.type) : "";

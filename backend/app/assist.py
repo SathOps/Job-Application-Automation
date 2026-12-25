@@ -361,7 +361,7 @@ def answers(body: AnswersIn, request: Request, session: Session = Depends(get_se
             if isinstance(value, dict):
                 value = {"type": value.get("type"), "want": value.get("want") or [value.get("type")],
                          "fallback": value.get("fallback"), "multi": bool(value.get("multi")), "via": value.get("via"),
-                         "also": value.get("also")}
+                         "also": value.get("also"), "college": value.get("college")}
             else:
                 value = {"type": None, "want": value if isinstance(value, list) else [value], "fallback": None}
         elif isinstance(value, list):

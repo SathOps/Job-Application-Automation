@@ -147,3 +147,35 @@ def test_add_buttons_are_left_alone_off_workday(browser):
     assert page.evaluate("window.__jobAppFill.addBlocks({'work experience': 2})") == 0
     assert page.locator("h4").count() == 0
     page.close()
+
+
+SCHOOLS = """<div data-automation-id="applyFlowPage"><div data-automation-id="formField-school">
+<label for="s">School or University<abbr>*</abbr></label><input id="s" placeholder="Search" data-automation-id="searchBox">
+<ul role="listbox" id="l" style="max-height:90px;overflow-y:auto"></ul></div></div><script>
+s.onkeydown = (e) => { if (e.key !== "Enter") return; const q = s.value.toLowerCase(); l.innerHTML = ""; setTimeout(() => {
+  l.innerHTML = LIST.filter((x) => x.toLowerCase().includes(q)).map((x) => `<li role="option" style="height:30px">${x}</li>`).join("");
+  l.querySelectorAll("li").forEach((o) => o.onclick = () => { s.dataset.chosen = o.textContent; l.innerHTML = ""; }); }, 300); };
+</script>"""
+
+
+@pytest.mark.parametrize(("listed", "chosen"), [
+    (["ACME University, Nagpur", "Academy of Computing & Engineering", "Academy of Computing and Management"],
+     "Academy of Computing and Management"),   # your short name only finds another campus: the full name is searched too
+    (["Academy of Computing & Engineering", "Other"], "Other"),
+    (["Academy of Computing & Engineering"], None),
+])
+def test_college_is_searched_by_both_names(browser, listed, chosen):
+    import json
+
+    page = browser.new_page()
+    html = SCHOOLS.replace("LIST.", json.dumps(listed) + ".")
+    page.route(URL, lambda route: route.fulfill(status=200, content_type="text/html", body=html))
+    page.goto(URL)
+    page.evaluate((EXT / "page.js").read_text())
+    f = page.evaluate("window.__jobAppFill.scan()")[0]
+    college = {"names": ["ACME University", "ACME"], "long": "Academy of Computing and Management", "home": "Pune",
+               "others": ["Nagpur"], "search": ["ACME", "Academy of Computing"]}
+    out = page.evaluate("(p) => window.__jobAppFill.fill(p)", {"fields": [f], "unresolved": [], "resume": None, "answers": [
+        {"key": f["key"], "kind": "combobox", "source": "profile", "value": {"type": "ACME", "want": ["ACME"], "college": college}}]})
+    assert page.get_attribute("#s", "data-chosen") == chosen and out["failed"] == (0 if chosen else 1)
+    page.close()
