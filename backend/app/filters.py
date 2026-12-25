@@ -173,6 +173,14 @@ def _phrase(words: str) -> re.Pattern[str]:
     return re.compile(r"(?<![a-z0-9])" + r"[\s-]+".join(map(re.escape, words.split())) + r"(?![a-z0-9])", re.I)
 
 
+def _your_language(title: str, profile: Profile) -> bool:
+    """The title also names a language you're strong in ("PHP and Python Internship")."""
+    skills = getattr(profile, "skills", None)
+    langs = skills.get("languages") if isinstance(skills, dict) else None
+    strong = langs.get("strong") if isinstance(langs, dict) else None
+    return any(_phrase(str(x)).search(title) for x in strong or [])
+
+
 def check_title(title: str, profile: Profile) -> str | None:
     """Return a skip reason, or None if the title could fit."""
     entry = bool(ENTRY_STRONG.search(title))
@@ -183,6 +191,9 @@ def check_title(title: str, profile: Profile) -> str | None:
         if word.lower() not in ("sales", "bpo", "testing-only") and _phrase(word).search(title) \
                 and not BUILDER.search(title):
             return f"Role type you never apply to ({word})"
+    for word in profile.targeting.avoid_tech:
+        if _phrase(word).search(title) and not _your_language(title, profile):
+            return f"Built on something you don't do ({word})"
     if ALWAYS_SENIOR.search(title) or (SENIOR.search(title) and not entry):
         return "Senior / experienced role"
     m = TITLE_YEARS.search(title)

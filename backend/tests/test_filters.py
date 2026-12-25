@@ -176,3 +176,14 @@ def test_kinds_of_work_you_never_want(profile, title, skip):
     profile = profile.model_copy(deep=True)
     profile.targeting.avoid_roles = ["Sales", "Marketing", "Social Media", "Operations", "MIS"]
     assert bool(filters.check_title(title, profile)) == skip
+
+
+@pytest.mark.parametrize("title,skip", [
+    ("Junior DevOps Engineer", True), (".NET Development Intern", True), ("Dot Net Developer Trainee", True),
+    ("PHP Developer Intern", True), ("PHP and Python Internship", False), ("Software Engineer Intern", False),
+])
+def test_titles_built_on_something_you_dont_do(profile, title, skip):
+    profile = profile.model_copy(deep=True)
+    profile.targeting.avoid_tech = ["DevOps", ".NET", "Dot Net", "PHP"]
+    profile.skills = {"languages": {"strong": ["Python"]}}
+    assert bool(filters.check_title(title, profile)) == skip
