@@ -561,6 +561,25 @@
     return null;
   }
 
+  // Your college in a list, under any of its names, whole: never one that only sounds like it. Your campus first; another
+  // campus only when `any`. The same rules as college_option() in fill.py.
+  const schoolWords = (s) => norm((s || "").replace(/&/g, " and ")).split(" ").filter((w) => w !== "and" && w !== "the").join(" ");
+  function collegeOption(opts, c, any) {
+    const names = (c.names || []).map(schoolWords), long = schoolWords(c.long), home = norm(c.home), others = (c.others || []).map(norm);
+    let best = null, bestRank = null;
+    for (const o of opts) {
+      const w = schoolWords(txt(o));
+      if (!names.some((n) => ` ${w} `.includes(` ${n} `)) && !(long && `${w} `.startsWith(`${long} `))) continue;
+      const away = others.some((x) => w.includes(x));
+      if (away && !any) continue;
+      const exact = [...names, long].indexOf(w);
+      const rank = [away ? 1 : 0, home && w.includes(home) ? 0 : 1, exact < 0 ? 9 : exact, w.length];
+      const i = rank.findIndex((x, k) => bestRank && x !== bestRank[k]);
+      if (!bestRank || (i >= 0 && rank[i] < bestRank[i])) { best = o; bestRank = rank; }
+    }
+    return best;
+  }
+
   // Open a dropdown's list the way a person does. React-select (Wellfound) ignores a plain click: it opens on
   // mouse-down on its control, or the down-arrow key. Never Enter.
   function openList(el) {
