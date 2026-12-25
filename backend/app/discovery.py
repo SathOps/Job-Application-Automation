@@ -241,9 +241,7 @@ def match_new_jobs(ctx: _Ctx, matcher: Matcher) -> None:
     by_id = {j.id: j for j in pending}
     inputs = [MatchInput(ref=j.id, title=j.title, company=j.company, location=j.location or "",
                          job_type=j.job_type.value, description=j.description or "") for j in pending]
-    min_score = ctx.profile.settings.min_match_score
-    if isinstance(matcher, KeywordMatcher):
-        min_score = min(min_score, 0.35)  # keyword scores run lower than AI scores
+    offline = isinstance(matcher, KeywordMatcher)
     chunk = 24
     for i in range(0, len(inputs), chunk):
         part = inputs[i:i + chunk]
@@ -272,8 +270,8 @@ def match_new_jobs(ctx: _Ctx, matcher: Matcher) -> None:
                 job.status, job.skip_reason = JobStatus.SKIPPED, "Abroad and the posting can't sponsor a visa"
             elif r.role_family is None:
                 job.status, job.skip_reason = JobStatus.SKIPPED, "Not one of your role families"
-            elif r.score < min_score:
-                job.status, job.skip_reason = JobStatus.SKIPPED, f"Weak match ({round(r.score * 100)}%)"
+            elif weak := families.weak_fit(job.title, r.role_family, r.score, job.company, ctx.profile, offline):
+                job.status, job.skip_reason = JobStatus.SKIPPED, weak
             else:
                 job.status = JobStatus.MATCHED
                 job.priority = job_priority(r.score, loc, ctx.profile, job.company, r.role_family, job.source)
