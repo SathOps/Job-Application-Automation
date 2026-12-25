@@ -212,7 +212,8 @@ def _wait_options(page, f: Field, timeout_ms: int = 3000) -> list:  # noqa: ANN0
 
 
 def fill_combobox(page, f: Field, wanted: str | list[str], typed: str | None = None,  # noqa: ANN001
-                  fallback: str | None = None) -> FillResult:
+                  fallback: str | None = None, college: dict | None = None) -> FillResult:
+    choose = (lambda texts, wants: college_option(texts, college)) if college else choose_option
     box = page.locator(f.key)
     box.click()
     page.wait_for_timeout(250)
@@ -226,7 +227,16 @@ def fill_combobox(page, f: Field, wanted: str | list[str], typed: str | None = N
         page.keyboard.press("ArrowDown")
         opts = _wait_options(page, f, 2000)
     texts = [o.inner_text().strip() for o in opts]
-    pick = choose_option(texts, wanted)
+    pick = choose(texts, wanted)
+    for term in (college.get("search") or [])[1:] if college and pick is None else []:  # listed under its full name
+        box.fill("")
+        box.type(term, delay=30)
+        page.wait_for_timeout(600)
+        opts = _wait_options(page, f, 3000)
+        texts = [o.inner_text().strip() for o in opts]
+        pick = choose(texts, wanted)
+        if pick is not None:
+            break
     if pick is None and typed and texts and not fallback:
         pick = texts[0]  # typed a search (e.g. a city): first suggestion is the match
     if pick is None and not typed and not fallback:  # a list you search: look your answer up in it
@@ -313,7 +323,7 @@ def fill_field(page, f: Field, value, *, resume_path: str | None = None) -> Fill
                 return FillResult(True, "; ".join(dict.fromkeys(got))) if got else last
             if isinstance(value, dict):  # {"type": "Hyderabad", "want": [...], "fallback": "Other"}: searchable dropdowns
                 return fill_combobox(page, f, value.get("want") or value["type"], typed=value["type"],
-                                     fallback=value.get("fallback"))
+                                     fallback=value.get("fallback"), college=value.get("college"))
             return fill_combobox(page, f, value)
         if isinstance(value, dict):
             value = (value.get("want") or [value.get("type", "")])[0]
