@@ -154,3 +154,8 @@ def test_teaching_roles_and_mass_listings_are_skipped(profile):
     many = "Chennai, Coimbatore, Erode, Khammam, Kurnool, Madurai"
     assert mass_listing(many, "internshala") == "Mass listing across many cities"
     assert mass_listing(many, "greenhouse") is None and mass_listing("Hyderabad, Pune", "internshala") is None
+
+
+def test_lists_with_no_job_behind_them_are_skipped(profile):
+    for title in ("Talent Community", "Join our Talent Network", "Didn't Find the Right Role? Let's Talk"):
+        assert filters.check_title(title, profile) == "Not a real opening"

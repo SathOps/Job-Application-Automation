@@ -191,8 +191,9 @@ def check_title(title: str, profile: Profile) -> str | None:
     return None
 
 
-# companies' own placeholders ("Referral- Dummy ID", "Test job - do not apply")
-NOT_A_JOB = re.compile(r"\bdummy\b|\bdo not apply\b|^\W*test (job|posting|req(uisition)?)\b|\breferral\W+.{0,10}\bid\b", re.I)
+# companies' own placeholders ("Referral- Dummy ID", "Test job - do not apply") and lists with no job behind them
+NOT_A_JOB = re.compile(r"\bdummy\b|\bdo not apply\b|^\W*test (job|posting|req(uisition)?)\b|\breferral\W+.{0,10}\bid\b|"
+                       r"\btalent (pool|community|network)\b|find the right role", re.I)
 TEACHING = re.compile(r"\b(trainer|tutor|teacher|faculty|instructor|mentor|educator|teaching assistant)\b", re.I)
 
 
