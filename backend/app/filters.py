@@ -33,7 +33,7 @@ AVOID = {
     "bpo": _rx("bpo", r"call cent(?:er|re)", "voice process", r"customer (?:support|service|care)",
                r"tele-?call(?:er|ing)", "chat process", "support (?:associate|executive|specialist)"),
     "testing-only": _rx("qa", "quality assurance", r"test(?:ing)? (?:engineer|analyst|lead|specialist)", "sdet",
-                        r"manual test(?:ing|er)?", "automation test(?:ing|er)?", "tester"),
+                        r"manual test(?:ing|er)?", "automation test(?:ing|er)?", "tester", "quality analyst"),
 }
 UNRELATED = _rx(r"recruit\w*", "talent acquisition", "legal", "counsel", "paralegal", "payroll", r"account(?:ant|ing)",
                 "audit", "auditor", "tax", "finance", "financial", "treasury", "procurement", "hr", "human resources",
@@ -194,7 +194,7 @@ def check_title(title: str, profile: Profile) -> str | None:
 # companies' own placeholders ("Referral- Dummy ID", "Test job - do not apply") and lists with no job behind them
 NOT_A_JOB = re.compile(r"\bdummy\b|\bdo not apply\b|^\W*test (job|posting|req(uisition)?)\b|\breferral\W+.{0,10}\bid\b|"
                        r"\btalent (pool|community|network)\b|find the right role", re.I)
-TEACHING = re.compile(r"\b(trainer|tutor|teacher|faculty|instructor|mentor|educator|teaching assistant)\b", re.I)
+TEACHING = re.compile(r"\b(trainer|tutor|teacher|teaching|faculty|instructor|mentor|educator|teaching assistant)\b", re.I)
 
 
 def mass_listing(location: str, source: str) -> str | None:
